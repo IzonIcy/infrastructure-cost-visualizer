@@ -65,6 +65,81 @@ function calcMonthlyCost(row, multipliers = CALC_MODEL_MULTIPLIERS) {
   return base * discountFactor * modelFactor;
 }
 
+/**
+ * Sum monthly cost per distinct value of `key`, in row order. Category and
+ * model charts both read from this, so a bar and a legend row always agree
+ * with the totals above them.
+ */
+function calcAggregateByKey(rows, key) {
+  const map = new Map();
+  rows.forEach((row) => {
+    const entry = row[key];
+    map.set(entry, (map.get(entry) || 0) + calcMonthlyCost(row));
+  });
+  return map;
+}
+
+/**
+ * Every ledger number the page renders, computed once.
+ *
+ * The dashboard used to derive these inline while painting, which left the
+ * arithmetic untested and let the recommendation copy recompute a growth rate
+ * it had already been given. Rows are normalized ledger rows in the base
+ * currency; the caller formats and converts for display.
+ */
+function calcSpendSummary(rows, budget = 0) {
+  const costs = rows.map((row) => calcMonthlyCost(row));
+  const monthly = costs.reduce((sum, cost) => sum + cost, 0);
+  const byCategory = calcAggregateByKey(rows, "category");
+  const byModel = calcAggregateByKey(rows, "model");
+  const [topName, topCost] = [...byCategory.entries()].sort(
+    (a, b) => b[1] - a[1],
+  )[0] ?? [];
+  const topCategory =
+    topName === undefined
+      ? null
+      : {
+          name: topName,
+          cost: topCost,
+          share: monthly > 0 ? Math.round((topCost / monthly) * 100) : 0,
+        };
+  // Rows are normalized, so a non-empty ledger always has a largest row.
+  const topService =
+    rows.length === 0
+      ? null
+      : [...rows].sort((a, b) => calcMonthlyCost(b) - calcMonthlyCost(a))[0];
+  const onDemand = rows
+    .filter((row) => row.model === "on-demand")
+    .reduce((sum, row) => sum + calcMonthlyCost(row), 0);
+  const delta = monthly - budget;
+
+  return {
+    count: rows.length,
+    costs,
+    monthly,
+    annual: monthly * 12,
+    delta,
+    isOnTarget: Math.abs(delta) < 0.005,
+    byCategory,
+    byModel,
+    topCategory,
+    topService,
+    onDemandShare: monthly > 0 ? onDemand / monthly : 0,
+  };
+}
+
+/**
+ * Twelve monthly totals at a fixed growth rate. Month 0 is today, so the
+ * month-12 figure is index 11; the page prints that number as the runway.
+ */
+function calcForecastPoints(monthlyBase, growthRate, months = 12) {
+  const points = [];
+  for (let month = 0; month < months; month += 1) {
+    points.push(monthlyBase * Math.pow(1 + growthRate / 100, month));
+  }
+  return points;
+}
+
 const INFERENCE_SIDE = {
   HOSTED: "hosted",
   SELF_HOSTED: "self-hosted",
@@ -219,6 +294,9 @@ if (typeof module !== "undefined" && module.exports) {
     calcClamp,
     calcConvertCurrency,
     calcMonthlyCost,
+    calcAggregateByKey,
+    calcSpendSummary,
+    calcForecastPoints,
     calcInferenceAmount,
     calcGpuHoursCost,
     calcTokenCost,

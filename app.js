@@ -606,10 +606,6 @@ function readRow(tr, { currency = currentDisplayCurrency } = {}) {
   return normalizeRow(readDisplayRow(tr), { currency });
 }
 
-function monthlyCost(row) {
-  return calcMonthlyCost(row);
-}
-
 function renderRow(row) {
   const normalized = normalizeRow(row, { amountsInBaseCurrency: true });
   const fragment = els.rowTemplate.content.cloneNode(true);
@@ -830,15 +826,6 @@ function loadState() {
   }
 }
 
-function aggregateByKey(rows, key) {
-  const map = new Map();
-  rows.forEach((row) => {
-    const entry = row[key];
-    map.set(entry, (map.get(entry) || 0) + monthlyCost(row));
-  });
-  return map;
-}
-
 function getCanvasSurface(canvas) {
   const dpr = window.devicePixelRatio || 1;
   // clientWidth/Height exclude the CSS border; getBoundingClientRect does
@@ -928,7 +915,7 @@ function drawDonut(modelMap, currency) {
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, radius, start, start + angle);
     ctx.closePath();
-    ctx.fillStyle = modelColors[model] || "#68767c";
+    ctx.fillStyle = modelColors[model];
     ctx.fill();
     start += angle;
 
@@ -937,7 +924,7 @@ function drawDonut(modelMap, currency) {
 
     const dot = document.createElement("span");
     dot.className = "legend-dot";
-    dot.style.background = modelColors[model] || "#68767c";
+    dot.style.background = modelColors[model];
 
     const label = document.createElement("span");
     label.textContent = `${formatModelLabel(model)} · ${Math.round((value / total) * 100)}% · ${formatCurrency(
@@ -960,16 +947,11 @@ function drawDonut(modelMap, currency) {
   ctx.fillText(totalText, cx - ctx.measureText(totalText).width / 2, cy + 4);
 }
 
-function drawForecast(monthlyBase, growthRate, currency) {
+function drawForecast(points, currency) {
   const { ctx, width, height } = getCanvasSurface(els.forecastLine);
   const pad = { top: 26, right: 26, bottom: 34, left: 52 };
   const chartWidth = width - pad.left - pad.right;
   const chartHeight = height - pad.top - pad.bottom;
-
-  const points = [];
-  for (let month = 0; month < 12; month += 1) {
-    points.push(monthlyBase * Math.pow(1 + growthRate / 100, month));
-  }
 
   const maxY = Math.max(...points, 1);
   const minY = Math.min(...points, 0);
@@ -1053,21 +1035,12 @@ function drawForecast(monthlyBase, growthRate, currency) {
       ctx.fillText(markerValue, x - 28, y - 10);
     }
   });
-
-  return points[points.length - 1] || 0;
 }
 
-function renderRecommendations(
-  rows,
-  monthlyUsd,
-  topCategory,
-  deltaUsd,
-  budgetUsd,
-) {
+function renderRecommendations(summary, budgetUsd, growthRate) {
   const tips = [];
-  const isOnTarget = Math.abs(deltaUsd) < 0.005;
 
-  if (!rows.length) {
+  if (summary.count === 0) {
     tips.push(
       "Start with the two or three services you understand best. The biggest line items usually matter more than perfect detail.",
     );
@@ -1075,37 +1048,24 @@ function renderRecommendations(
       "Use a quick starting point if you want a realistic first draft before you customize the stack.",
     );
   } else {
-    const topService = [...rows].sort(
-      (a, b) => monthlyCost(b) - monthlyCost(a),
-    )[0];
-    const onDemandSpend = rows
-      .filter((row) => row.model === "on-demand")
-      .reduce((sum, row) => sum + monthlyCost(row), 0);
-    const growthRate = clamp(
-      toNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
-      -10,
-      25,
-    );
-
-    if (topCategory && monthlyUsd > 0) {
-      const share = Math.round((topCategory[1] / monthlyUsd) * 100);
+    if (summary.topCategory && summary.monthly > 0) {
       tips.push(
-        `${topCategory[0]} carries about ${share}% of the monthly run rate. That is the first assumption worth pressure-testing.`,
+        `${summary.topCategory.name} carries about ${summary.topCategory.share}% of the monthly run rate. That is the first assumption worth pressure-testing.`,
       );
     }
 
     if (budgetUsd > 0) {
-      if (isOnTarget) {
+      if (summary.isOnTarget) {
         tips.push(
           "The plan is landing right on budget. Keep a little breathing room anyway because transfer, support, and logging costs rarely stay perfectly flat.",
         );
-      } else if (deltaUsd > 0) {
+      } else if (summary.delta > 0) {
         tips.push(
-          `This version is ${formatCurrency(fromBaseCurrency(deltaUsd), currentDisplayCurrency)} over budget. Pull on the biggest always-on services before trimming the small support tools.`,
+          `This version is ${formatCurrency(fromBaseCurrency(summary.delta), currentDisplayCurrency)} over budget. Pull on the biggest always-on services before trimming the small support tools.`,
         );
       } else {
         tips.push(
-          `You still have ${formatCurrency(fromBaseCurrency(Math.abs(deltaUsd)), currentDisplayCurrency)} of budget headroom. Keep some of that for data transfer, logging, and forecast misses.`,
+          `You still have ${formatCurrency(fromBaseCurrency(Math.abs(summary.delta)), currentDisplayCurrency)} of budget headroom. Keep some of that for data transfer, logging, and forecast misses.`,
         );
       }
     } else {
@@ -1114,13 +1074,11 @@ function renderRecommendations(
       );
     }
 
-    if (topService) {
-      tips.push(
-        `${topService.service} is the single largest line item. It is a good candidate for a pricing or architecture review.`,
-      );
-    }
+    tips.push(
+      `${summary.topService.service} is the single largest line item. It is a good candidate for a pricing or architecture review.`,
+    );
 
-    if (monthlyUsd > 0 && onDemandSpend / monthlyUsd > 0.45) {
+    if (summary.onDemandShare > 0.45) {
       tips.push(
         "A large share of the spend is still on on-demand pricing. Stable workloads may deserve reserved capacity or rightsizing.",
       );
@@ -1142,84 +1100,81 @@ function renderRecommendations(
 }
 
 function recalculateAndRender() {
-  const rows = getRowsFromUI({ currency: currentDisplayCurrency });
   const currency = currentDisplayCurrency;
+  const rows = getRowsFromUI();
   const growthRate = clamp(
     toNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
     -10,
     25,
   );
   const budgetUsd = readBudgetFromUi(currency);
+  const summary = calcSpendSummary(rows, budgetUsd);
 
   els.growthValue.value = `${growthRate}%`;
   // Don't write the sanitized name back while typing — it eats trailing
   // spaces and jumps the caret. Sanitization happens on save/export/share.
 
-  const costsByRow = rows.map((row) => monthlyCost(row));
   [...els.resourceBody.querySelectorAll("tr")].forEach((tr, index) => {
     tr.querySelector(".cost-cell").textContent = formatCurrency(
-      fromBaseCurrency(costsByRow[index], currency),
+      fromBaseCurrency(summary.costs[index], currency),
       currency,
     );
   });
 
-  const monthlyUsd = costsByRow.reduce((sum, value) => sum + value, 0);
-  const annualUsd = monthlyUsd * 12;
-  const categoryMap = aggregateByKey(rows, "category");
-  const modelMap = aggregateByKey(rows, "model");
-  const topCategory = [...categoryMap.entries()].sort((a, b) => b[1] - a[1])[0];
-  const topShare =
-    topCategory && monthlyUsd > 0
-      ? Math.round((topCategory[1] / monthlyUsd) * 100)
-      : 0;
-  const deltaUsd = monthlyUsd - budgetUsd;
-  const isOnTarget = Math.abs(deltaUsd) < 0.005;
-
   els.monthlyTotal.textContent = formatCurrency(
-    fromBaseCurrency(monthlyUsd, currency),
+    fromBaseCurrency(summary.monthly, currency),
     currency,
   );
   els.annualTotal.textContent = formatCurrency(
-    fromBaseCurrency(annualUsd, currency),
+    fromBaseCurrency(summary.annual, currency),
     currency,
   );
-  els.topCategory.textContent = topCategory ? topCategory[0] : "-";
-  els.resourceCount.textContent = String(rows.length);
+  els.topCategory.textContent = summary.topCategory
+    ? summary.topCategory.name
+    : "-";
+  els.resourceCount.textContent = String(summary.count);
 
   const deltaCard = els.budgetDelta.closest(".metric-card");
-  deltaCard.classList.toggle("metric-over", deltaUsd > 0 && !isOnTarget);
-  deltaCard.classList.toggle("metric-under", deltaUsd < 0 && !isOnTarget);
-  els.budgetDelta.textContent = isOnTarget
+  deltaCard.classList.toggle(
+    "metric-over",
+    summary.delta > 0 && !summary.isOnTarget,
+  );
+  deltaCard.classList.toggle(
+    "metric-under",
+    summary.delta < 0 && !summary.isOnTarget,
+  );
+  els.budgetDelta.textContent = summary.isOnTarget
     ? "On target"
-    : `${deltaUsd > 0 ? "Over " : "Under "}${formatCurrency(
-        fromBaseCurrency(Math.abs(deltaUsd), currency),
+    : `${summary.delta > 0 ? "Over " : "Under "}${formatCurrency(
+        fromBaseCurrency(Math.abs(summary.delta), currency),
         currency,
       )}`;
 
-  if (!rows.length) {
+  if (summary.count === 0) {
     els.scenarioTag.textContent =
       "Draft model • start with a few trusted line items";
-  } else if (isOnTarget) {
-    els.scenarioTag.textContent = `${rows.length} services • on target • ${topCategory ? `${topCategory[0]} leads spend` : "balanced mix"}`;
-  } else if (deltaUsd > 0) {
-    els.scenarioTag.textContent = `${rows.length} services • over target • ${topCategory ? `${topCategory[0]} leads spend` : "review assumptions"}`;
+  } else if (summary.isOnTarget) {
+    els.scenarioTag.textContent = `${summary.count} services • on target • ${summary.topCategory ? `${summary.topCategory.name} leads spend` : "balanced mix"}`;
+  } else if (summary.delta > 0) {
+    els.scenarioTag.textContent = `${summary.count} services • over target • ${summary.topCategory ? `${summary.topCategory.name} leads spend` : "review assumptions"}`;
   } else {
-    els.scenarioTag.textContent = `${rows.length} services • inside budget • ${topCategory ? `${topCategory[0]} leads spend` : "healthy mix"}`;
+    els.scenarioTag.textContent = `${summary.count} services • inside budget • ${summary.topCategory ? `${summary.topCategory.name} leads spend` : "healthy mix"}`;
   }
 
-  els.healthNote.textContent = topCategory
-    ? `${topCategory[0]} makes up roughly ${topShare}% of the monthly run rate. Validate that estimate against real utilization and transfer patterns.`
+  els.healthNote.textContent = summary.topCategory
+    ? `${summary.topCategory.name} makes up roughly ${summary.topCategory.share}% of the monthly run rate. Validate that estimate against real utilization and transfer patterns.`
     : "Add a few services to start shaping the monthly run rate.";
 
-  drawCategoryBars(categoryMap, currency);
-  drawDonut(modelMap, currency);
-  const month12Usd = drawForecast(monthlyUsd, growthRate, currency);
+  drawCategoryBars(summary.byCategory, currency);
+  drawDonut(summary.byModel, currency);
+  const points = calcForecastPoints(summary.monthly, growthRate);
+  drawForecast(points, currency);
   els.forecastTag.textContent = `If this growth holds, month 12 lands at ${formatCurrency(
-    fromBaseCurrency(month12Usd, currency),
+    fromBaseCurrency(points[points.length - 1], currency),
     currency,
   )}.`;
 
-  renderRecommendations(rows, monthlyUsd, topCategory, deltaUsd, budgetUsd);
+  renderRecommendations(summary, budgetUsd, growthRate);
   renderInference();
   persistState();
 }
@@ -1479,8 +1434,8 @@ function renderComparison(savedItem) {
   const savedRows = normalizeRows(savedItem.rows, {
     amountsInBaseCurrency: true,
   });
-  const currentByService = aggregateByKey(currentRows, "service");
-  const savedByService = aggregateByKey(savedRows, "service");
+  const currentByService = calcAggregateByKey(currentRows, "service");
+  const savedByService = calcAggregateByKey(savedRows, "service");
 
   const names = [
     ...new Set([...currentByService.keys(), ...savedByService.keys()]),
