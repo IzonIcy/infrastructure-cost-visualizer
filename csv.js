@@ -72,6 +72,75 @@ function parseCsvContent(content) {
   return rows;
 }
 
+// Ledger CSV: one header row, then one row per line item. The currency column
+// is optional on import so a hand-written file still loads.
+const CSV_LEDGER_FIELDS = [
+  "service",
+  "category",
+  "model",
+  "qty",
+  "units",
+  "price",
+  "discount",
+];
+
+function csvCell(cells, headers, name) {
+  const index = headers.indexOf(name);
+  return index === -1 ? "" : String(cells[index] ?? "");
+}
+
+/**
+ * Parse a worksheet export into raw ledger rows plus the inference block.
+ * Values stay as strings because only the app knows the display currency to
+ * convert them from. Throws a readable error for a missing header or a file
+ * with no ledger rows.
+ */
+function csvParseLedger(content) {
+  const table = parseCsvContent(content);
+  if (table.length < 2) {
+    throw new Error("CSV is empty or missing row data.");
+  }
+
+  const headers = table[0].map((cell) => String(cell).trim().toLowerCase());
+  const missing = CSV_LEDGER_FIELDS.filter((name) => !headers.includes(name));
+  if (missing.length > 0) {
+    throw new Error(`Missing required columns: ${missing.join(", ")}.`);
+  }
+
+  const rows = table
+    .slice(1)
+    .filter((cells) => !csvIsInferenceRow(cells))
+    .map((cells) => {
+      const row = Object.fromEntries(
+        CSV_LEDGER_FIELDS.map((name) => [name, csvCell(cells, headers, name)]),
+      );
+      if (CSV_LEDGER_FIELDS.every((name) => row[name].trim() === "")) return null;
+      return {
+        ...row,
+        currency: csvCell(cells, headers, "currency").trim().toUpperCase(),
+      };
+    })
+    .filter(Boolean);
+
+  if (rows.length === 0) {
+    throw new Error("No valid data rows were found.");
+  }
+
+  return { rows, inference: csvParseInferenceSection(table.slice(1)) };
+}
+
+function csvEncodeLedger(rows, currency) {
+  return [
+    [...CSV_LEDGER_FIELDS, "currency"].join(","),
+    ...rows.map((row) =>
+      [
+        ...CSV_LEDGER_FIELDS.map((name) => csvEscape(row[name])),
+        csvEscape(currency),
+      ].join(","),
+    ),
+  ];
+}
+
 // The inference block is not a ledger row, so it rides in the same CSV as a
 // marked two-line block after the rows. A "#inference" lead cell survives a
 // spreadsheet round trip, and the row importer skips those lines instead of
@@ -124,6 +193,9 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     csvEscape,
     parseCsvContent,
+    CSV_LEDGER_FIELDS,
+    csvParseLedger,
+    csvEncodeLedger,
     CSV_INFERENCE_MARKER,
     csvIsInferenceRow,
     csvEncodeInferenceSection,

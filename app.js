@@ -4,17 +4,6 @@ const DEFAULT_SCENARIO_NAME = "Q2 Production";
 const DEFAULT_MONTHLY_BUDGET_USD = 8000;
 const DEFAULT_GROWTH_RATE = 4;
 
-const CSV_REQUIRED_HEADERS = [
-  "service",
-  "category",
-  "model",
-  "qty",
-  "units",
-  "price",
-  "discount",
-];
-const CSV_HEADERS = [...CSV_REQUIRED_HEADERS, "currency"];
-
 const modelColors = {
   "on-demand": "#35566d",
   reserved: "#a55a32",
@@ -539,15 +528,10 @@ function applyInferenceSection(section) {
 }
 
 function exportRowsAsCsv() {
-  const rows = getDisplayRowsFromUI().map((row) => ({
-    ...row,
-    currency: currentDisplayCurrency,
-  }));
-  const lines = [CSV_HEADERS.join(",")];
-
-  rows.forEach((row) => {
-    lines.push(CSV_HEADERS.map((key) => csvEscape(row[key])).join(","));
-  });
+  const lines = csvEncodeLedger(
+    getDisplayRowsFromUI(),
+    currentDisplayCurrency,
+  );
   lines.push(...csvEncodeInferenceSection(getDisplayInferenceFromUi()));
 
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
@@ -562,63 +546,20 @@ function exportRowsAsCsv() {
 }
 
 function importRowsFromCsv(content) {
-  const parsedRows = parseCsvContent(content);
-  if (parsedRows.length < 2) {
-    throw new Error("CSV is empty or missing row data.");
-  }
-
-  const headers = parsedRows[0].map((cell) =>
-    String(cell).trim().toLowerCase(),
+  const { rows, inference } = csvParseLedger(content);
+  renderRows(
+    rows.map(({ currency, ...row }) =>
+      normalizeRow(row, {
+        currency: CALC_EXCHANGE_RATES[currency]
+          ? currency
+          : currentDisplayCurrency,
+      }),
+    ),
   );
-  const headerIndex = (name) => headers.indexOf(name);
-  const missingHeaders = CSV_REQUIRED_HEADERS.filter(
-    (name) => headerIndex(name) === -1,
-  );
-
-  if (missingHeaders.length > 0) {
-    throw new Error(`Missing required columns: ${missingHeaders.join(", ")}.`);
-  }
-
-  const importedRows = parsedRows
-    .slice(1)
-    .filter((row) => !csvIsInferenceRow(row))
-    .map((cols) => {
-      const rawRow = {
-        service: cols[headerIndex("service")] ?? "",
-        category: cols[headerIndex("category")] ?? "",
-        model: cols[headerIndex("model")] ?? "",
-        qty: cols[headerIndex("qty")] ?? "",
-        units: cols[headerIndex("units")] ?? "",
-        price: cols[headerIndex("price")] ?? "",
-        discount: cols[headerIndex("discount")] ?? "",
-      };
-
-      const hasContent = Object.values(rawRow).some(
-        (value) => String(value).trim() !== "",
-      );
-      if (!hasContent) return null;
-
-      const fileCurrency = String(cols[headerIndex("currency")] ?? "")
-        .trim()
-        .toUpperCase();
-      const rowCurrency = CALC_EXCHANGE_RATES[fileCurrency]
-        ? fileCurrency
-        : currentDisplayCurrency;
-
-      return normalizeRow(rawRow, { currency: rowCurrency });
-    })
-    .filter(Boolean);
-
-  if (!importedRows.length) {
-    throw new Error("No valid data rows were found.");
-  }
-
-  renderRows(importedRows);
-  const inferenceSection = csvParseInferenceSection(parsedRows.slice(1));
-  if (inferenceSection) applyInferenceSection(inferenceSection);
+  if (inference) applyInferenceSection(inference);
   recalculateAndRender();
   setImportStatus(
-    `Imported ${importedRows.length} row(s) from CSV${inferenceSection ? " and the inference block" : ""}.`,
+    `Imported ${rows.length} row(s) from CSV${inference ? " and the inference block" : ""}.`,
     "success",
   );
 }
