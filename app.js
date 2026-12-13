@@ -12,20 +12,6 @@ const NEW_ROW = {
   discount: 0,
 };
 
-const modelColors = {
-  "on-demand": "#35566d",
-  reserved: "#a55a32",
-  spot: "#6f8265",
-};
-
-const categorySwatches = [
-  ["#35566d", "#54718a"],
-  ["#a55a32", "#c17a52"],
-  ["#6f8265", "#90a384"],
-  ["#7f6475", "#a37d98"],
-  ["#907242", "#b6935f"],
-];
-
 const els = {
   rowTemplate: document.getElementById("rowTemplate"),
   resourceBody: document.getElementById("resourceBody"),
@@ -241,14 +227,6 @@ const presets = {
   },
 };
 
-function toBaseCurrency(amount, fromCurrency = currentDisplayCurrency) {
-  return calcConvertCurrency(amount, fromCurrency, CALC_BASE_CURRENCY);
-}
-
-function fromBaseCurrency(amount, toCurrency = currentDisplayCurrency) {
-  return calcConvertCurrency(amount, CALC_BASE_CURRENCY, toCurrency);
-}
-
 // The rules themselves live in normalize.js so they can be unit-tested;
 // these wrappers only bind the current display currency so that no call site
 // in app.js has to pass it.
@@ -359,11 +337,11 @@ async function apiFetch(path, options) {
 
 function readBudgetFromUi() {
   const displayValue = Math.max(0, calcToNumber(els.monthlyBudget.value));
-  return toBaseCurrency(displayValue);
+  return toBaseCurrency(displayValue, currentDisplayCurrency);
 }
 
 function setBudgetInput(budgetUsd) {
-  const displayAmount = fromBaseCurrency(Math.max(0, calcToNumber(budgetUsd)));
+  const displayAmount = fromBaseCurrency(Math.max(0, calcToNumber(budgetUsd)), currentDisplayCurrency);
   els.monthlyBudget.value = calcFormatInputNumber(displayAmount, 2);
 }
 
@@ -478,7 +456,7 @@ async function loadScenarioFromServer() {
 function getDisplayInferenceFromUi() {
   const inference = readInferenceFromUi();
   const display = (amount) =>
-    amount === null ? null : fromBaseCurrency(amount);
+    amount === null ? null : fromBaseCurrency(amount, currentDisplayCurrency);
   return {
     ...inference,
     currency: currentDisplayCurrency,
@@ -589,7 +567,7 @@ function readDisplayRow(tr) {
       price: value(".price"),
       discount: value(".discount"),
     },
-    { amountsInBaseCurrency: true },
+    { skipCurrencyConversion: true },
   );
 }
 
@@ -634,11 +612,11 @@ function renderRow(row) {
 
 function renderRows(rows) {
   els.resourceBody.innerHTML = "";
-  normalizeRows(rows, { amountsInBaseCurrency: true }).forEach(renderRow);
+  normalizeRows(rows, { skipCurrencyConversion: true }).forEach(renderRow);
 }
 
 function addRow() {
-  renderRow(normalizeRow(NEW_ROW, { amountsInBaseCurrency: true }));
+  renderRow(normalizeRow(NEW_ROW, { skipCurrencyConversion: true }));
 }
 
 // Money in the inference block is stored in base currency, the way ledger
@@ -659,7 +637,7 @@ function readInferenceFromUi() {
     const parsed = amount(element);
     return parsed === null
       ? null
-      : toBaseCurrency(calcClamp(parsed, 0, 1_000_000));
+      : toBaseCurrency(calcClamp(parsed, 0, 1_000_000), currentDisplayCurrency);
   };
 
   return {
@@ -798,217 +776,6 @@ function loadState() {
   }
 }
 
-function getCanvasSurface(canvas) {
-  const dpr = window.devicePixelRatio || 1;
-  // clientWidth/Height exclude the CSS border; getBoundingClientRect does
-  // not. canvas has border: 1px, so the backing store was 2px oversized in
-  // both axes and the drawing was clipped along the right and bottom.
-  const width = Math.max(1, canvas.clientWidth);
-  const height = Math.max(1, canvas.clientHeight);
-  const pixelWidth = Math.round(width * dpr);
-  const pixelHeight = Math.round(height * dpr);
-
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-
-  return { ctx, width, height };
-}
-
-function drawCategoryBars(categoryMap, currency) {
-  els.categoryBars.innerHTML = "";
-  const entries = [...categoryMap.entries()].sort((a, b) => b[1] - a[1]);
-
-  if (!entries.length) {
-    els.categoryBars.textContent = "No category data yet.";
-    return;
-  }
-
-  const maxValue = entries[0][1] || 1;
-
-  entries.forEach(([category, cost], index) => {
-    const row = document.createElement("div");
-    row.className = "bar-row";
-
-    const label = document.createElement("span");
-    label.textContent = category;
-
-    const track = document.createElement("div");
-    track.className = "bar-track";
-
-    const fill = document.createElement("div");
-    fill.className = "bar-fill";
-    fill.style.width = `${(cost / maxValue) * 100}%`;
-    const [start, end] = categorySwatches[index % categorySwatches.length];
-    fill.style.background = `linear-gradient(90deg, ${start}, ${end})`;
-
-    const value = document.createElement("span");
-    value.className = "bar-value";
-    value.textContent = formatCurrency(
-      fromBaseCurrency(cost, currency),
-      currency,
-    );
-
-    track.appendChild(fill);
-    row.append(label, track, value);
-    els.categoryBars.appendChild(row);
-  });
-}
-
-function drawDonut(modelMap, currency) {
-  const { ctx, width, height } = getCanvasSurface(els.modelDonut);
-  const entries = [...modelMap.entries()];
-  const total = entries.reduce((sum, [, value]) => sum + value, 0);
-
-  els.donutLegend.innerHTML = "";
-
-  if (!total) {
-    ctx.fillStyle = "#55656c";
-    ctx.font = "16px IBM Plex Sans";
-    ctx.fillText("No commitment mix yet", 20, 34);
-    return;
-  }
-
-  const cx = width / 2;
-  const cy = height / 2;
-  const radius = 88;
-  const innerRadius = 54;
-  let start = -Math.PI / 2;
-
-  entries.forEach(([model, value]) => {
-    const angle = (value / total) * Math.PI * 2;
-
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, radius, start, start + angle);
-    ctx.closePath();
-    ctx.fillStyle = modelColors[model];
-    ctx.fill();
-    start += angle;
-
-    const item = document.createElement("div");
-    item.className = "legend-item";
-
-    const dot = document.createElement("span");
-    dot.className = "legend-dot";
-    dot.style.background = modelColors[model];
-
-    const label = document.createElement("span");
-    label.textContent = `${formatModelLabel(model)} · ${Math.round((value / total) * 100)}% · ${formatCurrency(
-      fromBaseCurrency(value, currency),
-      currency,
-    )}`;
-
-    item.append(dot, label);
-    els.donutLegend.appendChild(item);
-  });
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
-  ctx.fillStyle = "#fffdf9";
-  ctx.fill();
-
-  const totalText = formatCurrency(fromBaseCurrency(total, currency), currency);
-  ctx.fillStyle = "#33424a";
-  ctx.font = "600 14px IBM Plex Mono";
-  ctx.fillText(totalText, cx - ctx.measureText(totalText).width / 2, cy + 4);
-}
-
-function drawForecast(points, currency) {
-  const { ctx, width, height } = getCanvasSurface(els.forecastLine);
-  const pad = { top: 26, right: 26, bottom: 34, left: 52 };
-  const chartWidth = width - pad.left - pad.right;
-  const chartHeight = height - pad.top - pad.bottom;
-
-  const maxY = Math.max(...points, 1);
-  const minY = Math.min(...points, 0);
-  const domain = maxY - minY || 1;
-  const yFor = (value) =>
-    pad.top + chartHeight - ((value - minY) / domain) * chartHeight;
-
-  ctx.strokeStyle = "rgba(95, 108, 114, 0.26)";
-  ctx.lineWidth = 1;
-  for (let step = 0; step <= 4; step += 1) {
-    const y = pad.top + (chartHeight * step) / 4;
-    const value = maxY - ((maxY - minY) * step) / 4;
-
-    ctx.beginPath();
-    ctx.moveTo(pad.left, y);
-    ctx.lineTo(width - pad.right, y);
-    ctx.stroke();
-
-    ctx.fillStyle = "#647177";
-    ctx.font = "11px IBM Plex Mono";
-    ctx.fillText(
-      formatCurrency(fromBaseCurrency(value, currency), currency),
-      8,
-      y + 4,
-    );
-  }
-
-  ctx.beginPath();
-  points.forEach((value, index) => {
-    const x = pad.left + (chartWidth * index) / 11;
-    const y = yFor(value);
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-
-  const areaGradient = ctx.createLinearGradient(
-    0,
-    pad.top,
-    0,
-    pad.top + chartHeight,
-  );
-  areaGradient.addColorStop(0, "rgba(53, 86, 109, 0.2)");
-  areaGradient.addColorStop(1, "rgba(53, 86, 109, 0.02)");
-  ctx.lineTo(pad.left + chartWidth, pad.top + chartHeight);
-  ctx.lineTo(pad.left, pad.top + chartHeight);
-  ctx.closePath();
-  ctx.fillStyle = areaGradient;
-  ctx.fill();
-
-  ctx.beginPath();
-  points.forEach((value, index) => {
-    const x = pad.left + (chartWidth * index) / 11;
-    const y = yFor(value);
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = "#35566d";
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  points.forEach((value, index) => {
-    const x = pad.left + (chartWidth * index) / 11;
-    const y = yFor(value);
-
-    ctx.beginPath();
-    ctx.arc(x, y, 3.1, 0, Math.PI * 2);
-    ctx.fillStyle = "#a55a32";
-    ctx.fill();
-
-    if (index === 0 || index === 11) {
-      const marker = index === 0 ? "Now" : "12 mo";
-      const markerValue = formatCurrency(
-        fromBaseCurrency(value, currency),
-        currency,
-      );
-      ctx.fillStyle = "#4d595f";
-      ctx.font = "12px IBM Plex Sans";
-      ctx.fillText(marker, x - 14, height - 12);
-      ctx.fillStyle = "#3f4b52";
-      ctx.font = "11px IBM Plex Mono";
-      ctx.fillText(markerValue, x - 28, y - 10);
-    }
-  });
-}
-
 function renderRecommendations(summary, budgetUsd, growthRate) {
   const tips = [];
 
@@ -1033,11 +800,11 @@ function renderRecommendations(summary, budgetUsd, growthRate) {
         );
       } else if (summary.delta > 0) {
         tips.push(
-          `This version is ${formatCurrency(fromBaseCurrency(summary.delta), currentDisplayCurrency)} over budget. Pull on the biggest always-on services before trimming the small support tools.`,
+          `This version is ${formatCurrency(fromBaseCurrency(summary.delta, currentDisplayCurrency), currentDisplayCurrency)} over budget. Pull on the biggest always-on services before trimming the small support tools.`,
         );
       } else {
         tips.push(
-          `You still have ${formatCurrency(fromBaseCurrency(Math.abs(summary.delta)), currentDisplayCurrency)} of budget headroom. Keep some of that for data transfer, logging, and forecast misses.`,
+          `You still have ${formatCurrency(fromBaseCurrency(Math.abs(summary.delta), currentDisplayCurrency), currentDisplayCurrency)} of budget headroom. Keep some of that for data transfer, logging, and forecast misses.`,
         );
       }
     } else {
@@ -1133,10 +900,10 @@ function recalculateAndRender() {
     ? `${summary.topCategory.name} makes up roughly ${summary.topCategory.share}% of the monthly run rate. Validate that estimate against real utilization and transfer patterns.`
     : "Add a few services to start shaping the monthly run rate.";
 
-  drawCategoryBars(summary.byCategory, currency);
-  drawDonut(summary.byModel, currency);
+  drawCategoryBars(els.categoryBars, summary.byCategory, currency);
+  drawDonut(els.modelDonut, els.donutLegend, summary.byModel, currency);
   const points = calcForecastPoints(summary.monthly, growthRate);
-  drawForecast(points, currency);
+  drawForecast(els.forecastLine, points, currency);
   els.forecastTag.textContent = `If this growth holds, month 12 lands at ${formatCurrency(
     fromBaseCurrency(points[points.length - 1], currency),
     currency,
@@ -1393,7 +1160,7 @@ function renderComparison(savedItem) {
   // Saved scenarios store prices in base USD; treat them as such so the
   // comparison doesn't re-convert them as if they were display currency.
   const savedRows = normalizeRows(savedItem.rows, {
-    amountsInBaseCurrency: true,
+    skipCurrencyConversion: true,
   });
   const currentByService = calcAggregateByKey(currentRows, "service");
   const savedByService = calcAggregateByKey(savedRows, "service");
@@ -1402,7 +1169,7 @@ function renderComparison(savedItem) {
     ...new Set([...currentByService.keys(), ...savedByService.keys()]),
   ].sort();
   const fmt = (amount) =>
-    formatCurrency(fromBaseCurrency(amount), currentDisplayCurrency);
+    formatCurrency(fromBaseCurrency(amount, currentDisplayCurrency), currentDisplayCurrency);
 
   els.compareBody.innerHTML = "";
   let totalDelta = 0;

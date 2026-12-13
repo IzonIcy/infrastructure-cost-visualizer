@@ -51,6 +51,14 @@ function calcClamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+function toBaseCurrency(amount, fromCurrency) {
+	return calcConvertCurrency(amount, fromCurrency, CALC_BASE_CURRENCY);
+}
+
+function fromBaseCurrency(amount, toCurrency) {
+	return calcConvertCurrency(amount, CALC_BASE_CURRENCY, toCurrency);
+}
+
 function calcConvertCurrency(amount, fromCurrency, toCurrency, rates = CALC_EXCHANGE_RATES) {
   const safeFrom = rates[fromCurrency] ? fromCurrency : CALC_BASE_CURRENCY;
   const safeTo = rates[toCurrency] ? toCurrency : CALC_BASE_CURRENCY;
@@ -293,6 +301,8 @@ if (typeof module !== "undefined" && module.exports) {
     calcFormatInputNumber,
     calcClamp,
     calcConvertCurrency,
+    toBaseCurrency,
+    fromBaseCurrency,
     calcMonthlyCost,
     calcAggregateByKey,
     calcSpendSummary,

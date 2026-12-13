@@ -40,7 +40,9 @@ function normalizeLedgerRow(
   row,
   {
     currency = CALC_BASE_CURRENCY,
-    amountsInBaseCurrency = false,
+    // True when the caller will convert (or has already), so the price is
+    // kept exactly as parsed.
+    skipCurrencyConversion = false,
     rates = CALC_EXCHANGE_RATES,
   } = {},
 ) {
@@ -55,7 +57,7 @@ function normalizeLedgerRow(
     // persists a fraction the UI then re-rounds.
     qty: calcClamp(Math.round(calcToNumber(row?.qty)), 0, 1_000_000),
     units: calcClamp(Math.round(calcToNumber(row?.units)), 0, 1_000_000),
-    price: amountsInBaseCurrency
+    price: skipCurrencyConversion
       ? priceValue
       : Math.max(
           0,
