@@ -3,7 +3,10 @@ import {
   CALC_INFERENCE_DEFAULTS,
   CALC_MODEL_MULTIPLIERS,
   INFERENCE_SIDE,
+  calcAggregateByKey,
   calcClamp,
+  calcForecastPoints,
+  calcSpendSummary,
   calcConvertCurrency,
   calcFormatInputNumber,
   calcGpuHoursCost,
@@ -334,5 +337,162 @@ describe("calcInferenceSummary", () => {
     );
     expect(summary.hostedCost).toBeNull();
     expect(summary.cheaperSide).toBeNull();
+  });
+});
+
+// The four rows a fresh page starts with. These are the figures the dashboard
+// showed at commit 0ad3bb9 ($1,737.18 monthly, 46% Database, $2,674.30 at
+// month 12 with 4% growth), so they pin the DOM path's arithmetic.
+const DEFAULT_LEDGER = [
+  {
+    service: "Compute Node",
+    category: "Compute",
+    model: "on-demand",
+    qty: 6,
+    units: 730,
+    price: 0.14,
+    discount: 0,
+  },
+  {
+    service: "Object Storage",
+    category: "Storage",
+    model: "reserved",
+    qty: 18,
+    units: 1,
+    price: 23,
+    discount: 5,
+  },
+  {
+    service: "Managed Database",
+    category: "Database",
+    model: "on-demand",
+    qty: 2,
+    units: 730,
+    price: 0.55,
+    discount: 0,
+  },
+  {
+    service: "CDN Egress",
+    category: "Networking",
+    model: "spot",
+    qty: 12,
+    units: 100,
+    price: 0.09,
+    discount: 0,
+  },
+];
+
+describe("calcAggregateByKey", () => {
+  const rows = [
+    { category: "Compute", model: "on-demand", qty: 1, units: 1, price: 10, discount: 0 },
+    { category: "Compute", model: "spot", qty: 1, units: 1, price: 20, discount: 0 },
+    { category: "Storage", model: "reserved", qty: 1, units: 1, price: 10, discount: 0 },
+  ];
+
+  it("sums monthly cost per key", () => {
+    const byCategory = calcAggregateByKey(rows, "category");
+    expect([...byCategory.keys()]).toEqual(["Compute", "Storage"]);
+    expect(byCategory.get("Compute")).toBeCloseTo(17, 10);
+    expect(byCategory.get("Storage")).toBeCloseTo(7.2, 10);
+  });
+
+  it("returns an empty map for an empty ledger", () => {
+    expect(calcAggregateByKey([], "category").size).toBe(0);
+  });
+});
+
+describe("calcSpendSummary", () => {
+  it("computes every ledger figure the page shows", () => {
+    const summary = calcSpendSummary(DEFAULT_LEDGER, 8000);
+
+    expect(summary.count).toBe(4);
+    expect(summary.costs).toHaveLength(4);
+    expect(summary.monthly).toBeCloseTo(1737.176, 9);
+    expect(summary.annual).toBeCloseTo(20846.112, 9);
+    expect(summary.delta).toBeCloseTo(-6262.824, 9);
+    expect(summary.isOnTarget).toBe(false);
+
+    expect(summary.topCategory.name).toBe("Database");
+    expect(summary.topCategory.cost).toBeCloseTo(803, 9);
+    expect(summary.topCategory.share).toBe(46);
+    expect(summary.topService.service).toBe("Managed Database");
+    expect(summary.onDemandShare).toBeCloseTo(1416.2 / 1737.176, 9);
+
+    expect([...summary.byCategory.keys()]).toEqual([
+      "Compute",
+      "Storage",
+      "Database",
+      "Networking",
+    ]);
+    expect([...summary.byModel.keys()]).toEqual([
+      "on-demand",
+      "reserved",
+      "spot",
+    ]);
+  });
+
+  it("calls a plan exactly on budget on target", () => {
+    const summary = calcSpendSummary(DEFAULT_LEDGER, 1737.176);
+    expect(summary.delta).toBeCloseTo(0, 9);
+    expect(summary.isOnTarget).toBe(true);
+  });
+
+  it("treats sub-half-cent drift as on target", () => {
+    expect(calcSpendSummary(DEFAULT_LEDGER, 1737.176 + 0.004).isOnTarget).toBe(
+      true,
+    );
+    expect(calcSpendSummary(DEFAULT_LEDGER, 1737.176 + 0.006).isOnTarget).toBe(
+      false,
+    );
+  });
+
+  it("has no dominant category or top service for an empty ledger", () => {
+    const summary = calcSpendSummary([], 0);
+    expect(summary.count).toBe(0);
+    expect(summary.monthly).toBe(0);
+    expect(summary.annual).toBe(0);
+    expect(summary.delta).toBe(0);
+    expect(summary.isOnTarget).toBe(true);
+    expect(summary.topCategory).toBeNull();
+    expect(summary.topService).toBeNull();
+    expect(summary.onDemandShare).toBe(0);
+  });
+
+  it("reports a zero share rather than dividing by zero", () => {
+    const summary = calcSpendSummary(
+      [{ ...DEFAULT_LEDGER[0], qty: 0 }],
+      0,
+    );
+    expect(summary.monthly).toBe(0);
+    expect(summary.topCategory.name).toBe("Compute");
+    expect(summary.topCategory.share).toBe(0);
+    expect(summary.onDemandShare).toBe(0);
+  });
+
+  it("keeps the first row when two line items cost the same", () => {
+    const rows = [
+      { ...DEFAULT_LEDGER[0], service: "First" },
+      { ...DEFAULT_LEDGER[0], service: "Second" },
+    ];
+    expect(calcSpendSummary(rows, 0).topService.service).toBe("First");
+  });
+});
+
+describe("calcForecastPoints", () => {
+  const base = calcSpendSummary(DEFAULT_LEDGER, 8000).monthly;
+
+  it("starts at the current monthly total and compounds for twelve months", () => {
+    const points = calcForecastPoints(base, 4);
+    expect(points).toHaveLength(12);
+    expect(points[0]).toBeCloseTo(base, 10);
+    expect(points[11]).toBeCloseTo(2674.302639733, 6);
+  });
+
+  it("stays flat at zero growth", () => {
+    expect(calcForecastPoints(1000, 0)).toEqual(Array(12).fill(1000));
+  });
+
+  it("shrinks at negative growth", () => {
+    expect(calcForecastPoints(1000, -5, 3)).toEqual([1000, 950, 902.5]);
   });
 });

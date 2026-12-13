@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  CSV_LEDGER_FIELDS,
   csvEncodeInferenceSection,
+  csvEncodeLedger,
   csvEscape,
   csvIsInferenceRow,
   csvParseInferenceSection,
+  csvParseLedger,
   parseCsvContent,
 } from "../csv.js";
 
@@ -117,5 +120,95 @@ describe("inference CSV block", () => {
     const rows = csvEncodeInferenceSection({ ...inference, hostedOutputPricePerMillion: null });
     expect(rows[1].endsWith(",")).toBe(true);
     expect(csvParseInferenceSection(parseCsvContent(rows.join("\n"))).hostedOutputPricePerMillion).toBe("");
+  });
+});
+
+describe("ledger CSV", () => {
+  const ledger = [
+    {
+      service: "API",
+      category: "Compute",
+      model: "on-demand",
+      qty: 2,
+      units: 730,
+      price: 0.11,
+      discount: 0,
+    },
+    {
+      service: "Warehouse, large",
+      category: "Database",
+      model: "reserved",
+      qty: 1,
+      units: 730,
+      price: 1.25,
+      discount: 5,
+    },
+  ];
+
+  it("round-trips through encode and parse", () => {
+    const { rows, inference } = csvParseLedger(
+      csvEncodeLedger(ledger, "EUR").join("\n"),
+    );
+
+    expect(rows).toEqual([
+      {
+        service: "API",
+        category: "Compute",
+        model: "on-demand",
+        qty: "2",
+        units: "730",
+        price: "0.11",
+        discount: "0",
+        currency: "EUR",
+      },
+      {
+        service: "Warehouse, large",
+        category: "Database",
+        model: "reserved",
+        qty: "1",
+        units: "730",
+        price: "1.25",
+        discount: "5",
+        currency: "EUR",
+      },
+    ]);
+    expect(inference).toBeNull();
+  });
+
+  it("writes the columns in the documented order", () => {
+    const [header] = csvEncodeLedger(ledger, "USD");
+    expect(header).toBe(`${CSV_LEDGER_FIELDS.join(",")},currency`);
+  });
+
+  it("returns the inference block with the ledger rows", () => {
+    const content = [
+      ...csvEncodeLedger(ledger.slice(0, 1), "USD"),
+      ...csvEncodeInferenceSection({ currency: "USD", gpuCount: 2 }),
+    ].join("\n");
+    const { rows, inference } = csvParseLedger(content);
+    expect(rows).toHaveLength(1);
+    expect(inference.currency).toBe("USD");
+    expect(inference.gpuCount).toBe("2");
+  });
+
+  it("leaves the currency empty when the column is absent", () => {
+    const content = [
+      "service,category,model,qty,units,price,discount",
+      "API,Compute,on-demand,2,730,0.11,0",
+    ].join("\n");
+    expect(csvParseLedger(content).rows[0].currency).toBe("");
+  });
+
+  it("rejects a file with missing columns, naming them", () => {
+    expect(() => csvParseLedger("service,category\nAPI,Compute")).toThrow(
+      /Missing required columns: model, qty, units, price, discount\./,
+    );
+  });
+
+  it("rejects an empty file and a header with no rows", () => {
+    expect(() => csvParseLedger("")).toThrow(/empty or missing row data/i);
+    expect(() => csvParseLedger(CSV_LEDGER_FIELDS.join(","))).toThrow(
+      /empty or missing row data/i,
+    );
   });
 });
