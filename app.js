@@ -47,20 +47,6 @@ const els = {
   loadServerBtn: document.getElementById("loadServerBtn"),
   shareBtn: document.getElementById("shareBtn"),
   compareBtn: document.getElementById("compareBtn"),
-  comparePanel: document.getElementById("comparePanel"),
-  compareSummary: document.getElementById("compareSummary"),
-  compareBody: document.getElementById("compareBody"),
-  inferenceGpuRate: document.getElementById("inferenceGpuRate"),
-  inferenceGpuCount: document.getElementById("inferenceGpuCount"),
-  inferenceHours: document.getElementById("inferenceHours"),
-  inferenceInputTokens: document.getElementById("inferenceInputTokens"),
-  inferenceOutputTokens: document.getElementById("inferenceOutputTokens"),
-  inferenceInputPrice: document.getElementById("inferenceInputPrice"),
-  inferenceOutputPrice: document.getElementById("inferenceOutputPrice"),
-  inferenceHostedCost: document.getElementById("inferenceHostedCost"),
-  inferenceSelfHostedCost: document.getElementById("inferenceSelfHostedCost"),
-  inferenceBreakEven: document.getElementById("inferenceBreakEven"),
-  inferenceVerdict: document.getElementById("inferenceVerdict"),
 };
 
 let currentDisplayCurrency = CALC_BASE_CURRENCY;
@@ -301,40 +287,6 @@ function setImportStatus(message, type = "") {
   if (type) els.importStatus.classList.add(type);
 }
 
-function isServedOverHttp() {
-  return (
-    window.location.protocol === "http:" ||
-    window.location.protocol === "https:"
-  );
-}
-
-async function apiFetch(path, options) {
-  if (!isServedOverHttp()) {
-    throw new Error("Run the app with `npm run dev` to use save and load.");
-  }
-
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options?.headers || {}),
-    },
-  });
-
-  let body;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-
-  if (!response.ok) {
-    throw new Error(body?.error || `Request failed (${response.status})`);
-  }
-
-  return body;
-}
-
 function readBudgetFromUi() {
   const displayValue = Math.max(0, calcToNumber(els.monthlyBudget.value));
   return toBaseCurrency(displayValue, currentDisplayCurrency);
@@ -355,140 +307,8 @@ function buildScenarioPayloadFromUi() {
     // Fields the reader left unknown are saved with their default, so a
     // half-filled panel still saves and validates. The panel showed a dash
     // for those either way.
-    inference: inferenceWithDefaults(readInferenceFromUi()),
+    inference: inferenceWithDefaults(readInferenceFromUi(currentDisplayCurrency)),
   };
-}
-
-async function saveScenarioToServer() {
-  els.saveServerBtn.disabled = true;
-  try {
-    const payload = buildScenarioPayloadFromUi();
-    const response = await apiFetch("/api/scenarios", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    setImportStatus(
-      `Saved "${response?.item?.name || payload.name}" to the local server.`,
-      "success",
-    );
-  } catch (error) {
-    setImportStatus(
-      error instanceof Error ? error.message : "Save failed.",
-      "error",
-    );
-  } finally {
-    els.saveServerBtn.disabled = false;
-  }
-}
-
-async function loadScenarioFromServer() {
-  els.loadServerBtn.disabled = true;
-  try {
-    const list = await apiFetch("/api/scenarios");
-    const items = Array.isArray(list?.items) ? list.items : [];
-
-    if (!items.length) {
-      setImportStatus(
-        "No saved scenarios are available on the local server yet.",
-        "error",
-      );
-      return;
-    }
-
-    const visibleItems = items.slice(0, 20);
-    const choices = visibleItems
-      .map((item, index) => {
-        const updated = formatDateLabel(item.updatedAt || item.createdAt);
-        return `${index + 1}. ${item.name}${updated ? ` (${updated})` : ""}`;
-      })
-      .join("\n");
-
-    const response = window.prompt(
-      `Choose a saved scenario:\n\n${choices}\n\nEnter 1-${visibleItems.length}:`,
-    );
-
-    if (response === null) return;
-
-    const choice = Number(response);
-    if (
-      !Number.isFinite(choice) ||
-      choice < 1 ||
-      choice > visibleItems.length
-    ) {
-      throw new Error("Enter a valid scenario number.");
-    }
-
-    const selected = visibleItems[choice - 1];
-    const detail = await apiFetch(
-      `/api/scenarios/${encodeURIComponent(selected.id)}`,
-    );
-    const scenario = detail?.item;
-
-    if (!scenario) {
-      throw new Error("That saved scenario could not be loaded.");
-    }
-
-    applyScenarioState({
-      scenarioName: scenario.name,
-      monthlyBudget: scenario.monthlyBudget,
-      growthRate: scenario.growthRate,
-      currency: scenario.currency,
-      rows: scenario.rows,
-      inference: scenario.inference,
-    });
-
-    setImportStatus(
-      `Loaded "${scenario.name}" from the local server.`,
-      "success",
-    );
-  } catch (error) {
-    setImportStatus(
-      error instanceof Error ? error.message : "Load failed.",
-      "error",
-    );
-  } finally {
-    els.loadServerBtn.disabled = false;
-  }
-}
-
-// Display-currency values for export, matching the ledger rows. An unknown
-// field exports empty rather than as an invented zero.
-function getDisplayInferenceFromUi() {
-  const inference = readInferenceFromUi();
-  const display = (amount) =>
-    amount === null ? null : fromBaseCurrency(amount, currentDisplayCurrency);
-  return {
-    ...inference,
-    currency: currentDisplayCurrency,
-    gpuHourlyRate: display(inference.gpuHourlyRate),
-    hostedInputPricePerMillion: display(inference.hostedInputPricePerMillion),
-    hostedOutputPricePerMillion: display(inference.hostedOutputPricePerMillion),
-  };
-}
-
-function applyInferenceSection(section) {
-  const sectionCurrency = CALC_EXCHANGE_RATES[
-    section.currency.toUpperCase()
-  ]
-    ? section.currency.toUpperCase()
-    : currentDisplayCurrency;
-  const amount = (field) => calcInferenceAmount(section[field]);
-  const money = (field) => {
-    const parsed = amount(field);
-    return parsed === null
-      ? null
-      : calcConvertCurrency(parsed, sectionCurrency, CALC_BASE_CURRENCY);
-  };
-
-  setInferenceInputs({
-    gpuHourlyRate: money("gpuHourlyRate"),
-    gpuCount: amount("gpuCount"),
-    gpuHoursPerMonth: amount("gpuHoursPerMonth"),
-    inputTokensPerMonth: amount("inputTokensPerMonth"),
-    outputTokensPerMonth: amount("outputTokensPerMonth"),
-    hostedInputPricePerMillion: money("hostedInputPricePerMillion"),
-    hostedOutputPricePerMillion: money("hostedOutputPricePerMillion"),
-  });
 }
 
 function exportRowsAsCsv() {
@@ -496,7 +316,11 @@ function exportRowsAsCsv() {
     readDisplayRows(),
     currentDisplayCurrency,
   );
-  lines.push(...csvEncodeInferenceSection(getDisplayInferenceFromUi()));
+  lines.push(
+    ...csvEncodeInferenceSection(
+      getDisplayInferenceFromUi(currentDisplayCurrency),
+    ),
+  );
 
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -520,7 +344,7 @@ function importRowsFromCsv(content) {
       }),
     ),
   );
-  if (inference) applyInferenceSection(inference);
+  if (inference) applyInferenceSection(inference, currentDisplayCurrency);
   recalculateAndRender();
   setImportStatus(
     `Imported ${rows.length} row(s) from CSV${inference ? " and the inference block" : ""}.`,
@@ -553,30 +377,36 @@ async function handleImportFile(file) {
   }
 }
 
-// A display row is a ledger row the user typed: normalization applies, but
-// the amounts are already in the display currency rather than base USD.
-function readDisplayRow(tr) {
+// Rows arrive from the DOM as raw strings. Every caller normalizes once, so
+// getRowsFromUi does one parse plus one conversion instead of normalizing the
+// same row twice.
+function readRawRow(tr) {
   const value = (selector) => tr.querySelector(selector).value;
-  return normalizeLedgerRow(
-    {
-      service: value(".service"),
-      category: value(".category"),
-      model: value(".model"),
-      qty: value(".qty"),
-      units: value(".units"),
-      price: value(".price"),
-      discount: value(".discount"),
-    },
-    { skipCurrencyConversion: true },
+  return {
+    service: value(".service"),
+    category: value(".category"),
+    model: value(".model"),
+    qty: value(".qty"),
+    units: value(".units"),
+    price: value(".price"),
+    discount: value(".discount"),
+  };
+}
+
+function readRawRows() {
+  return [...els.resourceBody.querySelectorAll("tr")].map(readRawRow);
+}
+
+// Export writes the amounts the page shows, so it normalizes without the
+// currency conversion.
+function readDisplayRows() {
+  return readRawRows().map((row) =>
+    normalizeLedgerRow(row, { skipCurrencyConversion: true }),
   );
 }
 
-function readDisplayRows() {
-  return [...els.resourceBody.querySelectorAll("tr")].map(readDisplayRow);
-}
-
 function getRowsFromUi() {
-  return readDisplayRows().map((row) => normalizeRow(row));
+  return readRawRows().map((row) => normalizeRow(row));
 }
 
 // renderRow takes a normalized row in base currency; renderRows normalizes
@@ -619,134 +449,12 @@ function addRow() {
   renderRow(normalizeRow(NEW_ROW, { skipCurrencyConversion: true }));
 }
 
-// Money in the inference block is stored in base currency, the way ledger
-// prices are, so a currency switch converts the inputs and not just the cells.
-// A blank or negative field stays unknown (null) instead of becoming zero: a
-// cleared hosted price would otherwise read as free inference and hand back a
-// confident verdict from a price nobody entered.
-function readInferenceFromUi() {
-  const amount = (element) => {
-    const parsed = calcInferenceAmount(element.value);
-    return parsed === null || parsed < 0 ? null : parsed;
-  };
-  const count = (element, max) => {
-    const parsed = amount(element);
-    return parsed === null ? null : calcClamp(Math.round(parsed), 0, max);
-  };
-  const money = (element) => {
-    const parsed = amount(element);
-    return parsed === null
-      ? null
-      : toBaseCurrency(calcClamp(parsed, 0, 1_000_000), currentDisplayCurrency);
-  };
-
-  return {
-    gpuHourlyRate: money(els.inferenceGpuRate),
-    gpuCount: count(els.inferenceGpuCount, 1_000_000),
-    gpuHoursPerMonth: count(els.inferenceHours, 744),
-    inputTokensPerMonth: count(els.inferenceInputTokens, 1_000_000_000_000),
-    outputTokensPerMonth: count(els.inferenceOutputTokens, 1_000_000_000_000),
-    hostedInputPricePerMillion: money(els.inferenceInputPrice),
-    hostedOutputPricePerMillion: money(els.inferenceOutputPrice),
-  };
-}
-
-// Saved scenarios, share links and localStorage can arrive without an
-// inference block or with a field missing, so each one falls back on its own.
-function inferenceWithDefaults(inference) {
-  return Object.fromEntries(
-    Object.entries(CALC_INFERENCE_DEFAULTS).map(([key, fallback]) => [
-      key,
-      Number.isFinite(inference?.[key]) ? inference[key] : fallback,
-    ]),
-  );
-}
-
-function setInferenceInputs(inference) {
-  const values = inferenceWithDefaults(inference);
-  els.inferenceGpuRate.value = formatDisplayPrice(values.gpuHourlyRate, currentDisplayCurrency);
-  els.inferenceGpuCount.value = calcFormatInputNumber(values.gpuCount, 0);
-  els.inferenceHours.value = calcFormatInputNumber(values.gpuHoursPerMonth, 0);
-  els.inferenceInputTokens.value = formatTokenCount(
-    Math.round(values.inputTokensPerMonth),
-  );
-  els.inferenceOutputTokens.value = formatTokenCount(
-    Math.round(values.outputTokensPerMonth),
-  );
-  els.inferenceInputPrice.value = formatDisplayPrice(
-    values.hostedInputPricePerMillion,
-    currentDisplayCurrency,
-  );
-  els.inferenceOutputPrice.value = formatDisplayPrice(
-    values.hostedOutputPricePerMillion,
-    currentDisplayCurrency,
-  );
-}
-
-function inferenceVerdictText(summary, inference, currency) {
-  if (summary.cheaperSide === null) {
-    return "Fill in the GPU rate and both hosted prices to compare the two sides.";
-  }
-
-  const volume = formatTokenVolume(
-    inference.inputTokensPerMonth + inference.outputTokensPerMonth,
-  );
-
-  if (summary.cheaperSide === INFERENCE_SIDE.TIE) {
-    return `Both sides cost ${formatInferenceMoney(summary.hostedCost, currency)} a month at ${volume} tokens.`;
-  }
-
-  const hostedWins = summary.cheaperSide === INFERENCE_SIDE.HOSTED;
-  const winner = hostedWins ? "Hosted inference" : "Self-hosting";
-  const gap = formatInferenceMoney(
-    Math.abs(summary.hostedCost - summary.selfHostedCost),
-    currency,
-  );
-  const flip = summary.breakEven
-    ? `, and the two meet at ${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens a month`
-    : "";
-
-  return `${winner} wins at ${volume} tokens a month, ${gap} cheaper than the other side${flip}.`;
-}
-
-function renderInference() {
-  const inference = readInferenceFromUi();
-  const summary = calcInferenceSummary(inference);
-
-  els.inferenceHostedCost.textContent = formatInferenceMoney(
-    summary.hostedCost,
-    currentDisplayCurrency,
-  );
-  els.inferenceSelfHostedCost.textContent = formatInferenceMoney(
-    summary.selfHostedCost,
-    currentDisplayCurrency,
-  );
-  els.inferenceBreakEven.textContent = summary.breakEven
-    ? `${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens`
-    : "-";
-  els.inferenceVerdict.textContent = inferenceVerdictText(
-    summary,
-    inference,
-    currentDisplayCurrency,
-  );
-
-  els.inferenceHostedCost
-    .closest(".metric-card")
-    .classList.toggle(
-      "metric-under",
-      summary.cheaperSide === INFERENCE_SIDE.HOSTED,
-    );
-  els.inferenceSelfHostedCost
-    .closest(".metric-card")
-    .classList.toggle(
-      "metric-under",
-      summary.cheaperSide === INFERENCE_SIDE.SELF_HOSTED,
-    );
-}
-
 function persistState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentShareState()));
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(currentShareState(buildScenarioPayloadFromUi)),
+    );
   } catch {
     // Ignore storage failures in private browsing or restricted environments.
   }
@@ -910,7 +618,7 @@ function recalculateAndRender() {
   )}.`;
 
   renderRecommendations(summary, budgetUsd, growthRate);
-  renderInference();
+  renderInference(currentDisplayCurrency);
   persistState();
 }
 
@@ -929,7 +637,7 @@ function applyScenarioState({
   els.scenarioName.value = sanitizeScenarioName(scenarioName);
   els.growthRate.value = String(normalizeGrowthRate(growthRate));
   setBudgetInput(monthlyBudget);
-  setInferenceInputs(inference);
+  setInferenceInputs(inference, currentDisplayCurrency);
 
   // An explicitly empty ledger is a legitimate state — "start from a blank
   // sheet" has to work. The rows default parameter above already covers an
@@ -962,7 +670,7 @@ function applyPreset(name) {
     rows: preset.rows,
     // A preset swaps the stack, not the inference assumptions the reader
     // typed in for their own traffic.
-    inference: readInferenceFromUi(),
+    inference: readInferenceFromUi(currentDisplayCurrency),
   });
   setImportStatus(
     `Loaded the ${preset.scenarioName} starting point.`,
@@ -975,13 +683,13 @@ function handleCurrencyChange() {
     ? els.currencySelect.value
     : CALC_BASE_CURRENCY;
   const rows = getRowsFromUi();
-  const inference = readInferenceFromUi();
+  const inference = readInferenceFromUi(currentDisplayCurrency);
   const budgetUsd = readBudgetFromUi();
   currentDisplayCurrency = nextCurrency;
 
   renderRows(rows);
   setBudgetInput(budgetUsd);
-  setInferenceInputs(inference);
+  setInferenceInputs(inference, currentDisplayCurrency);
   recalculateAndRender();
   setImportStatus(
     `Display currency switched to ${currentDisplayCurrency}.`,
@@ -1032,178 +740,6 @@ function hydrate() {
   resetApp();
 }
 
-// Reuse the Save payload rather than re-deriving it. This function used to
-// pass the base currency while the DOM held display-currency amounts, so every
-// non-USD link stored EUR figures labelled USD and came back short by the FX
-// rate. The only difference from a saved scenario is the name field.
-function currentShareState() {
-  const { name, ...rest } = buildScenarioPayloadFromUi();
-  return { scenarioName: name, ...rest };
-}
-
-// Browsers disagree about a file:// origin — Chromium reports "file://" while
-// Firefox reports the literal string "null" — so origin + pathname produced
-// "null/Users/you/index.html#s=..." in some of them. Derive it from href
-// instead, which is the same in every browser.
-function buildShareUrl(hash) {
-  if (isServedOverHttp()) {
-    return `${window.location.origin}${window.location.pathname}${hash}`;
-  }
-  return `${window.location.href.split("#")[0]}${hash}`;
-}
-
-async function shareCurrentScenario() {
-  let url;
-  try {
-    url = buildShareUrl(encodeShareState(currentShareState()));
-  } catch (error) {
-    setImportStatus(
-      `Could not encode this scenario (${error instanceof Error ? error.message : "unknown"}).`,
-      "error",
-    );
-    return;
-  }
-
-  try {
-    await navigator.clipboard.writeText(url);
-    // A local path is not reachable by anyone else, so do not imply it is.
-    setImportStatus(
-      isServedOverHttp()
-        ? "Shareable link copied to clipboard."
-        : "Link copied, but it only opens for someone who already has this file at the same path. Export CSV to send the numbers instead.",
-      "success",
-    );
-  } catch {
-    setImportStatus(
-      "This browser would not give the page clipboard access. Export CSV to share the numbers instead.",
-      "error",
-    );
-  }
-}
-
-async function openComparison() {
-  if (!isServedOverHttp()) {
-    setImportStatus(
-      "Comparing saved scenarios needs the backend (npm run dev).",
-      "error",
-    );
-    return;
-  }
-
-  let items;
-  try {
-    const response = await apiFetch("/api/scenarios");
-    items = Array.isArray(response?.items) ? response.items : [];
-  } catch (error) {
-    setImportStatus(
-      `Could not load scenarios (${error instanceof Error ? error.message : "unknown"}).`,
-      "error",
-    );
-    return;
-  }
-
-  els.comparePanel.hidden = false;
-  els.compareBody.innerHTML = "";
-  els.compareSummary.textContent =
-    items.length === 0
-      ? "No saved scenarios found — save one with “Save Scenario” first."
-      : "Pick a saved scenario to compare against the current sheet.";
-
-  const existingSelect = document.getElementById("compareSelect");
-  const existingRun = document.getElementById("compareRunBtn");
-  if (existingSelect) existingSelect.remove();
-  if (existingRun) existingRun.remove();
-
-  if (items.length === 0) return;
-
-  const select = document.createElement("select");
-  select.id = "compareSelect";
-  select.setAttribute("aria-label", "Saved scenario to compare against");
-  for (const item of items) {
-    const option = document.createElement("option");
-    option.value = item.id;
-    option.textContent = `${item.name} (updated ${formatDateLabel(item.updatedAt)})`;
-    select.appendChild(option);
-  }
-  select.style.marginRight = "8px";
-
-  const runButton = document.createElement("button");
-  runButton.id = "compareRunBtn";
-  runButton.type = "button";
-  runButton.className = "btn btn-primary";
-  runButton.textContent = "Compare against selected";
-
-  runButton.addEventListener("click", async () => {
-    try {
-      const detail = await apiFetch(
-        `/api/scenarios/${encodeURIComponent(select.value)}`,
-      );
-      renderComparison(detail?.item ?? null);
-    } catch (error) {
-      setImportStatus(
-        `Could not load scenario (${error instanceof Error ? error.message : "unknown"}).`,
-        "error",
-      );
-    }
-  });
-
-  els.compareSummary.after(select, runButton);
-}
-
-function renderComparison(savedItem) {
-  if (!savedItem || !Array.isArray(savedItem.rows)) {
-    setImportStatus("Selected scenario has no rows to compare.", "error");
-    return;
-  }
-
-  const currentRows = getRowsFromUi();
-  // Saved scenarios store prices in base USD; treat them as such so the
-  // comparison doesn't re-convert them as if they were display currency.
-  const savedRows = normalizeRows(savedItem.rows, {
-    skipCurrencyConversion: true,
-  });
-  const currentByService = calcAggregateByKey(currentRows, "service");
-  const savedByService = calcAggregateByKey(savedRows, "service");
-
-  const names = [
-    ...new Set([...currentByService.keys(), ...savedByService.keys()]),
-  ].sort();
-  const fmt = (amount) =>
-    formatCurrency(fromBaseCurrency(amount, currentDisplayCurrency), currentDisplayCurrency);
-
-  els.compareBody.innerHTML = "";
-  let totalDelta = 0;
-  for (const service of names) {
-    const currentCost = currentByService.get(service) ?? 0;
-    const savedCost = savedByService.get(service) ?? 0;
-    const delta = currentCost - savedCost;
-    totalDelta += delta;
-
-    // Service names come from the server/imported files — build cells via
-    // textContent so they can't inject markup.
-    const tr = document.createElement("tr");
-    const cells = [
-      { text: service },
-      { text: fmt(currentCost) },
-      { text: fmt(savedCost) },
-      {
-        text: `${delta >= 0 ? "+" : ""}${fmt(delta)}`,
-        color: delta > 0 ? "#e05252" : delta < 0 ? "#1a7f37" : "inherit",
-      },
-    ];
-    for (const cell of cells) {
-      const td = document.createElement("td");
-      td.textContent = cell.text;
-      if (cell.color) td.style.color = cell.color;
-      tr.appendChild(td);
-    }
-    els.compareBody.appendChild(tr);
-  }
-
-  els.comparePanel.hidden = false;
-  els.compareSummary.textContent = `Current sheet vs “${savedItem.name ?? "saved scenario"}” — total Δ ${totalDelta >= 0 ? "+" : ""}${fmt(totalDelta)} per month.`;
-}
-
 els.addRowBtn.addEventListener("click", () => {
   addRow();
   recalculateAndRender();
@@ -1221,15 +757,7 @@ els.resetBtn.addEventListener("click", () => {
 els.currencySelect.addEventListener("change", handleCurrencyChange);
 els.growthRate.addEventListener("input", scheduleRecalculate);
 els.monthlyBudget.addEventListener("input", scheduleRecalculate);
-[
-  els.inferenceGpuRate,
-  els.inferenceGpuCount,
-  els.inferenceHours,
-  els.inferenceInputTokens,
-  els.inferenceOutputTokens,
-  els.inferenceInputPrice,
-  els.inferenceOutputPrice,
-].forEach((input) => input.addEventListener("input", recalculateAndRender));
+bindInferenceInputs(recalculateAndRender);
 // The scenario name is not an input to any chart, so a keystroke here should
 // not redraw three canvases to change nothing.
 els.scenarioName.addEventListener("input", schedulePersist);
@@ -1238,10 +766,33 @@ els.presetData.addEventListener("click", () => applyPreset("data"));
 els.presetEdge.addEventListener("click", () => applyPreset("edge"));
 els.exportBtn.addEventListener("click", exportRowsAsCsv);
 els.importBtn.addEventListener("click", () => els.importFile.click());
-els.saveServerBtn.addEventListener("click", saveScenarioToServer);
-els.loadServerBtn.addEventListener("click", loadScenarioFromServer);
-els.shareBtn.addEventListener("click", shareCurrentScenario);
-els.compareBtn.addEventListener("click", openComparison);
+els.saveServerBtn.addEventListener("click", () =>
+  saveScenarioToServer({
+    button: els.saveServerBtn,
+    buildPayload: buildScenarioPayloadFromUi,
+    setStatus: setImportStatus,
+  }),
+);
+els.loadServerBtn.addEventListener("click", () =>
+  loadScenarioFromServer({
+    button: els.loadServerBtn,
+    setStatus: setImportStatus,
+    applyScenario: applyScenarioState,
+  }),
+);
+els.shareBtn.addEventListener("click", () =>
+  shareCurrentScenario({
+    buildPayload: buildScenarioPayloadFromUi,
+    setStatus: setImportStatus,
+  }),
+);
+els.compareBtn.addEventListener("click", () =>
+  openComparison({
+    setStatus: setImportStatus,
+    getRows: getRowsFromUi,
+    getCurrency: () => currentDisplayCurrency,
+  }),
+);
 els.dropZone.addEventListener("click", () => els.importFile.click());
 els.dropZone.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") {

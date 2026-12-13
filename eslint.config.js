@@ -9,8 +9,11 @@ import { readFileSync } from "node:fs";
 const SHARED_SCRIPT_FILES = [
 	"calc.js",
 	"charts.js",
+	"compare.js",
 	"csv.js",
 	"format.js",
+	"inference.js",
+	"scenarios.js",
 	"shareState.js",
 	"normalize.js",
 ];
@@ -21,7 +24,9 @@ const sharedScriptGlobals = Object.fromEntries(
 			// Top-level declarations sit at column 0; nested ones are indented.
 			.split("\n")
 			.map((line) =>
-				/^(?:function|const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(line),
+				/^(?:async\s+)?(?:function|const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(
+					line,
+				),
 			)
 			.filter(Boolean)
 			.map((match) => [match[1], "readonly"]),
@@ -41,7 +46,7 @@ export default [
 	},
 	{
 		// Browser dashboard code
-		files: ["app.js", "charts.js"],
+		files: ["app.js", "charts.js", "compare.js", "inference.js", "scenarios.js"],
 		languageOptions: {
 			globals: {
 				...globals.browser,
@@ -53,7 +58,7 @@ export default [
 		// Dual-environment helpers: loaded as classic scripts in the browser,
 		// CommonJS-required by tests. In the browser their top-level declarations
 		// share one global scope, so each file may reference the others'.
-		files: ["calc.js", "charts.js", "csv.js", "format.js", "shareState.js", "normalize.js"],
+		files: ["calc.js", "charts.js", "compare.js", "csv.js", "format.js", "inference.js", "scenarios.js", "shareState.js", "normalize.js"],
 		languageOptions: {
 			globals: { ...globals.browser, ...globals.node, ...sharedScriptGlobals },
 		},
