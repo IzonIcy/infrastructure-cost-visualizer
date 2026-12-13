@@ -50,17 +50,6 @@ const els = {
   comparePanel: document.getElementById("comparePanel"),
   compareSummary: document.getElementById("compareSummary"),
   compareBody: document.getElementById("compareBody"),
-  inferenceGpuRate: document.getElementById("inferenceGpuRate"),
-  inferenceGpuCount: document.getElementById("inferenceGpuCount"),
-  inferenceHours: document.getElementById("inferenceHours"),
-  inferenceInputTokens: document.getElementById("inferenceInputTokens"),
-  inferenceOutputTokens: document.getElementById("inferenceOutputTokens"),
-  inferenceInputPrice: document.getElementById("inferenceInputPrice"),
-  inferenceOutputPrice: document.getElementById("inferenceOutputPrice"),
-  inferenceHostedCost: document.getElementById("inferenceHostedCost"),
-  inferenceSelfHostedCost: document.getElementById("inferenceSelfHostedCost"),
-  inferenceBreakEven: document.getElementById("inferenceBreakEven"),
-  inferenceVerdict: document.getElementById("inferenceVerdict"),
 };
 
 let currentDisplayCurrency = CALC_BASE_CURRENCY;
@@ -355,7 +344,7 @@ function buildScenarioPayloadFromUi() {
     // Fields the reader left unknown are saved with their default, so a
     // half-filled panel still saves and validates. The panel showed a dash
     // for those either way.
-    inference: inferenceWithDefaults(readInferenceFromUi()),
+    inference: inferenceWithDefaults(readInferenceFromUi(currentDisplayCurrency)),
   };
 }
 
@@ -451,52 +440,16 @@ async function loadScenarioFromServer() {
   }
 }
 
-// Display-currency values for export, matching the ledger rows. An unknown
-// field exports empty rather than as an invented zero.
-function getDisplayInferenceFromUi() {
-  const inference = readInferenceFromUi();
-  const display = (amount) =>
-    amount === null ? null : fromBaseCurrency(amount, currentDisplayCurrency);
-  return {
-    ...inference,
-    currency: currentDisplayCurrency,
-    gpuHourlyRate: display(inference.gpuHourlyRate),
-    hostedInputPricePerMillion: display(inference.hostedInputPricePerMillion),
-    hostedOutputPricePerMillion: display(inference.hostedOutputPricePerMillion),
-  };
-}
-
-function applyInferenceSection(section) {
-  const sectionCurrency = CALC_EXCHANGE_RATES[
-    section.currency.toUpperCase()
-  ]
-    ? section.currency.toUpperCase()
-    : currentDisplayCurrency;
-  const amount = (field) => calcInferenceAmount(section[field]);
-  const money = (field) => {
-    const parsed = amount(field);
-    return parsed === null
-      ? null
-      : calcConvertCurrency(parsed, sectionCurrency, CALC_BASE_CURRENCY);
-  };
-
-  setInferenceInputs({
-    gpuHourlyRate: money("gpuHourlyRate"),
-    gpuCount: amount("gpuCount"),
-    gpuHoursPerMonth: amount("gpuHoursPerMonth"),
-    inputTokensPerMonth: amount("inputTokensPerMonth"),
-    outputTokensPerMonth: amount("outputTokensPerMonth"),
-    hostedInputPricePerMillion: money("hostedInputPricePerMillion"),
-    hostedOutputPricePerMillion: money("hostedOutputPricePerMillion"),
-  });
-}
-
 function exportRowsAsCsv() {
   const lines = csvEncodeLedger(
     readDisplayRows(),
     currentDisplayCurrency,
   );
-  lines.push(...csvEncodeInferenceSection(getDisplayInferenceFromUi()));
+  lines.push(
+    ...csvEncodeInferenceSection(
+      getDisplayInferenceFromUi(currentDisplayCurrency),
+    ),
+  );
 
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -520,7 +473,7 @@ function importRowsFromCsv(content) {
       }),
     ),
   );
-  if (inference) applyInferenceSection(inference);
+  if (inference) applyInferenceSection(inference, currentDisplayCurrency);
   recalculateAndRender();
   setImportStatus(
     `Imported ${rows.length} row(s) from CSV${inference ? " and the inference block" : ""}.`,
@@ -617,131 +570,6 @@ function renderRows(rows) {
 
 function addRow() {
   renderRow(normalizeRow(NEW_ROW, { skipCurrencyConversion: true }));
-}
-
-// Money in the inference block is stored in base currency, the way ledger
-// prices are, so a currency switch converts the inputs and not just the cells.
-// A blank or negative field stays unknown (null) instead of becoming zero: a
-// cleared hosted price would otherwise read as free inference and hand back a
-// confident verdict from a price nobody entered.
-function readInferenceFromUi() {
-  const amount = (element) => {
-    const parsed = calcInferenceAmount(element.value);
-    return parsed === null || parsed < 0 ? null : parsed;
-  };
-  const count = (element, max) => {
-    const parsed = amount(element);
-    return parsed === null ? null : calcClamp(Math.round(parsed), 0, max);
-  };
-  const money = (element) => {
-    const parsed = amount(element);
-    return parsed === null
-      ? null
-      : toBaseCurrency(calcClamp(parsed, 0, 1_000_000), currentDisplayCurrency);
-  };
-
-  return {
-    gpuHourlyRate: money(els.inferenceGpuRate),
-    gpuCount: count(els.inferenceGpuCount, 1_000_000),
-    gpuHoursPerMonth: count(els.inferenceHours, 744),
-    inputTokensPerMonth: count(els.inferenceInputTokens, 1_000_000_000_000),
-    outputTokensPerMonth: count(els.inferenceOutputTokens, 1_000_000_000_000),
-    hostedInputPricePerMillion: money(els.inferenceInputPrice),
-    hostedOutputPricePerMillion: money(els.inferenceOutputPrice),
-  };
-}
-
-// Saved scenarios, share links and localStorage can arrive without an
-// inference block or with a field missing, so each one falls back on its own.
-function inferenceWithDefaults(inference) {
-  return Object.fromEntries(
-    Object.entries(CALC_INFERENCE_DEFAULTS).map(([key, fallback]) => [
-      key,
-      Number.isFinite(inference?.[key]) ? inference[key] : fallback,
-    ]),
-  );
-}
-
-function setInferenceInputs(inference) {
-  const values = inferenceWithDefaults(inference);
-  els.inferenceGpuRate.value = formatDisplayPrice(values.gpuHourlyRate, currentDisplayCurrency);
-  els.inferenceGpuCount.value = calcFormatInputNumber(values.gpuCount, 0);
-  els.inferenceHours.value = calcFormatInputNumber(values.gpuHoursPerMonth, 0);
-  els.inferenceInputTokens.value = formatTokenCount(
-    Math.round(values.inputTokensPerMonth),
-  );
-  els.inferenceOutputTokens.value = formatTokenCount(
-    Math.round(values.outputTokensPerMonth),
-  );
-  els.inferenceInputPrice.value = formatDisplayPrice(
-    values.hostedInputPricePerMillion,
-    currentDisplayCurrency,
-  );
-  els.inferenceOutputPrice.value = formatDisplayPrice(
-    values.hostedOutputPricePerMillion,
-    currentDisplayCurrency,
-  );
-}
-
-function inferenceVerdictText(summary, inference, currency) {
-  if (summary.cheaperSide === null) {
-    return "Fill in the GPU rate and both hosted prices to compare the two sides.";
-  }
-
-  const volume = formatTokenVolume(
-    inference.inputTokensPerMonth + inference.outputTokensPerMonth,
-  );
-
-  if (summary.cheaperSide === INFERENCE_SIDE.TIE) {
-    return `Both sides cost ${formatInferenceMoney(summary.hostedCost, currency)} a month at ${volume} tokens.`;
-  }
-
-  const hostedWins = summary.cheaperSide === INFERENCE_SIDE.HOSTED;
-  const winner = hostedWins ? "Hosted inference" : "Self-hosting";
-  const gap = formatInferenceMoney(
-    Math.abs(summary.hostedCost - summary.selfHostedCost),
-    currency,
-  );
-  const flip = summary.breakEven
-    ? `, and the two meet at ${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens a month`
-    : "";
-
-  return `${winner} wins at ${volume} tokens a month, ${gap} cheaper than the other side${flip}.`;
-}
-
-function renderInference() {
-  const inference = readInferenceFromUi();
-  const summary = calcInferenceSummary(inference);
-
-  els.inferenceHostedCost.textContent = formatInferenceMoney(
-    summary.hostedCost,
-    currentDisplayCurrency,
-  );
-  els.inferenceSelfHostedCost.textContent = formatInferenceMoney(
-    summary.selfHostedCost,
-    currentDisplayCurrency,
-  );
-  els.inferenceBreakEven.textContent = summary.breakEven
-    ? `${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens`
-    : "-";
-  els.inferenceVerdict.textContent = inferenceVerdictText(
-    summary,
-    inference,
-    currentDisplayCurrency,
-  );
-
-  els.inferenceHostedCost
-    .closest(".metric-card")
-    .classList.toggle(
-      "metric-under",
-      summary.cheaperSide === INFERENCE_SIDE.HOSTED,
-    );
-  els.inferenceSelfHostedCost
-    .closest(".metric-card")
-    .classList.toggle(
-      "metric-under",
-      summary.cheaperSide === INFERENCE_SIDE.SELF_HOSTED,
-    );
 }
 
 function persistState() {
@@ -910,7 +738,7 @@ function recalculateAndRender() {
   )}.`;
 
   renderRecommendations(summary, budgetUsd, growthRate);
-  renderInference();
+  renderInference(currentDisplayCurrency);
   persistState();
 }
 
@@ -929,7 +757,7 @@ function applyScenarioState({
   els.scenarioName.value = sanitizeScenarioName(scenarioName);
   els.growthRate.value = String(normalizeGrowthRate(growthRate));
   setBudgetInput(monthlyBudget);
-  setInferenceInputs(inference);
+  setInferenceInputs(inference, currentDisplayCurrency);
 
   // An explicitly empty ledger is a legitimate state — "start from a blank
   // sheet" has to work. The rows default parameter above already covers an
@@ -962,7 +790,7 @@ function applyPreset(name) {
     rows: preset.rows,
     // A preset swaps the stack, not the inference assumptions the reader
     // typed in for their own traffic.
-    inference: readInferenceFromUi(),
+    inference: readInferenceFromUi(currentDisplayCurrency),
   });
   setImportStatus(
     `Loaded the ${preset.scenarioName} starting point.`,
@@ -975,13 +803,13 @@ function handleCurrencyChange() {
     ? els.currencySelect.value
     : CALC_BASE_CURRENCY;
   const rows = getRowsFromUi();
-  const inference = readInferenceFromUi();
+  const inference = readInferenceFromUi(currentDisplayCurrency);
   const budgetUsd = readBudgetFromUi();
   currentDisplayCurrency = nextCurrency;
 
   renderRows(rows);
   setBudgetInput(budgetUsd);
-  setInferenceInputs(inference);
+  setInferenceInputs(inference, currentDisplayCurrency);
   recalculateAndRender();
   setImportStatus(
     `Display currency switched to ${currentDisplayCurrency}.`,
@@ -1221,15 +1049,7 @@ els.resetBtn.addEventListener("click", () => {
 els.currencySelect.addEventListener("change", handleCurrencyChange);
 els.growthRate.addEventListener("input", scheduleRecalculate);
 els.monthlyBudget.addEventListener("input", scheduleRecalculate);
-[
-  els.inferenceGpuRate,
-  els.inferenceGpuCount,
-  els.inferenceHours,
-  els.inferenceInputTokens,
-  els.inferenceOutputTokens,
-  els.inferenceInputPrice,
-  els.inferenceOutputPrice,
-].forEach((input) => input.addEventListener("input", recalculateAndRender));
+bindInferenceInputs(recalculateAndRender);
 // The scenario name is not an input to any chart, so a keystroke here should
 // not redraw three canvases to change nothing.
 els.scenarioName.addEventListener("input", schedulePersist);

@@ -82,15 +82,17 @@ The seven inputs travel with the scenario. Save Scenario, Share Link and localSt
 
 ## The scripts
 
-`index.html` loads six plain scripts and a stylesheet straight off disk:
+`index.html` loads eight plain scripts and a stylesheet straight off disk:
 
 | File | Job |
 |---|---|
 | `index.html` | markup and the row template |
 | `styles.css` | layout and theme |
 | `calc.js` | cost math for the ledger and inference, FX rates, number parsing |
+| `charts.js` | canvas painters for the bars, donut and forecast |
 | `csv.js` | CSV parse and escape, including the inference block |
 | `format.js` | display formatting for money, tokens and dates |
+| `inference.js` | inference panel reads, defaults and verdict |
 | `normalize.js` | ledger row rules |
 | `shareState.js` | share-link encoding |
 | `app.js` | DOM wiring |

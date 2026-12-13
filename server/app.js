@@ -16,6 +16,7 @@ const PUBLIC_FILES = new Set([
   "charts.js",
   "csv.js",
   "format.js",
+  "inference.js",
   "normalize.js",
   "shareState.js",
 ]);
