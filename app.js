@@ -278,42 +278,42 @@ function buildScenarioFileName(name) {
 
 function getDefaultRows() {
   return [
-      {
-        service: "Compute Node",
-        category: "Compute",
-        model: "on-demand",
-        qty: 6,
-        units: 730,
-        price: 0.14,
-        discount: 0,
-      },
-      {
-        service: "Object Storage",
-        category: "Storage",
-        model: "reserved",
-        qty: 18,
-        units: 1,
-        price: 23,
-        discount: 5,
-      },
-      {
-        service: "Managed Database",
-        category: "Database",
-        model: "on-demand",
-        qty: 2,
-        units: 730,
-        price: 0.55,
-        discount: 0,
-      },
-      {
-        service: "CDN Egress",
-        category: "Networking",
-        model: "spot",
-        qty: 12,
-        units: 100,
-        price: 0.09,
-        discount: 0,
-      },
+    {
+      service: "Compute Node",
+      category: "Compute",
+      model: "on-demand",
+      qty: 6,
+      units: 730,
+      price: 0.14,
+      discount: 0,
+    },
+    {
+      service: "Object Storage",
+      category: "Storage",
+      model: "reserved",
+      qty: 18,
+      units: 1,
+      price: 23,
+      discount: 5,
+    },
+    {
+      service: "Managed Database",
+      category: "Database",
+      model: "on-demand",
+      qty: 2,
+      units: 730,
+      price: 0.55,
+      discount: 0,
+    },
+    {
+      service: "CDN Egress",
+      category: "Networking",
+      model: "spot",
+      qty: 12,
+      units: 100,
+      price: 0.09,
+      discount: 0,
+    },
   ];
 }
 
@@ -601,8 +601,8 @@ function getRowsFromUi() {
   return readDisplayRows().map((row) => normalizeRow(row));
 }
 
-// renderRow takes a normalized row in base currency; renderRows is the one
-// place that normalizes a list before painting it.
+// renderRow takes a normalized row in base currency; renderRows normalizes
+// the list it is given before painting.
 function renderRow(row) {
   const fragment = els.rowTemplate.content.cloneNode(true);
   const tr = fragment.querySelector("tr");
@@ -1074,11 +1074,7 @@ function renderRecommendations(summary, budgetUsd, growthRate) {
 function recalculateAndRender() {
   const currency = currentDisplayCurrency;
   const rows = getRowsFromUi();
-  const growthRate = calcClamp(
-    calcToNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
-    -10,
-    25,
-  );
+  const growthRate = normalizeGrowthRate(els.growthRate.value);
   const budgetUsd = readBudgetFromUi();
   const summary = calcSpendSummary(rows, budgetUsd);
 
