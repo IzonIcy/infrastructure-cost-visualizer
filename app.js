@@ -1,8 +1,16 @@
 const STORAGE_KEY = "infra-cost-visualizer-state";
-const BASE_CURRENCY = "USD";
 const DEFAULT_SCENARIO_NAME = "Q2 Production";
 const DEFAULT_MONTHLY_BUDGET_USD = 8000;
 const DEFAULT_GROWTH_RATE = 4;
+const NEW_ROW = {
+  service: "New Service",
+  category: "Compute",
+  model: "on-demand",
+  qty: 1,
+  units: 730,
+  price: 0.1,
+  discount: 0,
+};
 
 const modelColors = {
   "on-demand": "#35566d",
@@ -69,7 +77,7 @@ const els = {
   inferenceVerdict: document.getElementById("inferenceVerdict"),
 };
 
-let currentDisplayCurrency = BASE_CURRENCY;
+let currentDisplayCurrency = CALC_BASE_CURRENCY;
 let resizeTimer;
 let recalcTimer;
 let persistTimer;
@@ -233,26 +241,12 @@ const presets = {
   },
 };
 
-// Single parser for the whole app — calc.js owns it so the clamping and
-// rounding rules around it are unit-testable.
-function toNumber(value, fallback = 0) {
-  return calcToNumber(value, fallback);
-}
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function convertCurrency(amount, fromCurrency, toCurrency) {
-  return calcConvertCurrency(amount, fromCurrency, toCurrency);
-}
-
 function toBaseCurrency(amount, fromCurrency = currentDisplayCurrency) {
-  return convertCurrency(amount, fromCurrency, BASE_CURRENCY);
+  return calcConvertCurrency(amount, fromCurrency, CALC_BASE_CURRENCY);
 }
 
 function fromBaseCurrency(amount, toCurrency = currentDisplayCurrency) {
-  return convertCurrency(amount, BASE_CURRENCY, toCurrency);
+  return calcConvertCurrency(amount, CALC_BASE_CURRENCY, toCurrency);
 }
 
 // The rules themselves live in normalize.js so they can be unit-tested;
@@ -264,6 +258,10 @@ function normalizeRow(row, options = {}) {
 
 function normalizeRows(rows, options = {}) {
   return normalizeLedgerRows(rows, { currency: currentDisplayCurrency, ...options });
+}
+
+function normalizeGrowthRate(value) {
+  return calcClamp(calcToNumber(value, DEFAULT_GROWTH_RATE), -10, 25);
 }
 
 function sanitizeScenarioName(name) {
@@ -279,8 +277,7 @@ function buildScenarioFileName(name) {
 }
 
 function getDefaultRows() {
-  return normalizeRows(
-    [
+  return [
       {
         service: "Compute Node",
         category: "Compute",
@@ -317,9 +314,7 @@ function getDefaultRows() {
         price: 0.09,
         discount: 0,
       },
-    ],
-    { amountsInBaseCurrency: true },
-  );
+  ];
 }
 
 function setImportStatus(message, type = "") {
@@ -348,8 +343,6 @@ async function apiFetch(path, options) {
     },
   });
 
-  if (response.status === 204) return null;
-
   let body;
   try {
     body = await response.json();
@@ -364,16 +357,13 @@ async function apiFetch(path, options) {
   return body;
 }
 
-function readBudgetFromUi(currency = currentDisplayCurrency) {
-  const displayValue = Math.max(0, toNumber(els.monthlyBudget.value));
-  return toBaseCurrency(displayValue, currency);
+function readBudgetFromUi() {
+  const displayValue = Math.max(0, calcToNumber(els.monthlyBudget.value));
+  return toBaseCurrency(displayValue);
 }
 
-function setBudgetInput(budgetUsd, currency = currentDisplayCurrency) {
-  const displayAmount = fromBaseCurrency(
-    Math.max(0, toNumber(budgetUsd)),
-    currency,
-  );
+function setBudgetInput(budgetUsd) {
+  const displayAmount = fromBaseCurrency(Math.max(0, calcToNumber(budgetUsd)));
   els.monthlyBudget.value = calcFormatInputNumber(displayAmount, 2);
 }
 
@@ -381,13 +371,9 @@ function buildScenarioPayloadFromUi() {
   return {
     name: sanitizeScenarioName(els.scenarioName.value),
     currency: currentDisplayCurrency,
-    growthRate: clamp(
-      toNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
-      -10,
-      25,
-    ),
-    monthlyBudget: readBudgetFromUi(currentDisplayCurrency),
-    rows: getRowsFromUI({ currency: currentDisplayCurrency }),
+    growthRate: normalizeGrowthRate(els.growthRate.value),
+    monthlyBudget: readBudgetFromUi(),
+    rows: getRowsFromUi(),
     // Fields the reader left unknown are saved with their default, so a
     // half-filled panel still saves and validates. The panel showed a dash
     // for those either way.
@@ -513,7 +499,7 @@ function applyInferenceSection(section) {
     const parsed = amount(field);
     return parsed === null
       ? null
-      : calcConvertCurrency(parsed, sectionCurrency, BASE_CURRENCY);
+      : calcConvertCurrency(parsed, sectionCurrency, CALC_BASE_CURRENCY);
   };
 
   setInferenceInputs({
@@ -529,7 +515,7 @@ function applyInferenceSection(section) {
 
 function exportRowsAsCsv() {
   const lines = csvEncodeLedger(
-    getDisplayRowsFromUI(),
+    readDisplayRows(),
     currentDisplayCurrency,
   );
   lines.push(...csvEncodeInferenceSection(getDisplayInferenceFromUi()));
@@ -589,41 +575,51 @@ async function handleImportFile(file) {
   }
 }
 
+// A display row is a ledger row the user typed: normalization applies, but
+// the amounts are already in the display currency rather than base USD.
 function readDisplayRow(tr) {
   const value = (selector) => tr.querySelector(selector).value;
-  return {
-    service: normalizeSanitizeText(value(".service"), "Untitled service", 120),
-    category: normalizeChoice(value(".category"), CATEGORY_OPTIONS, "Other"),
-    model: normalizeChoice(value(".model"), MODEL_OPTIONS, "on-demand"),
-    qty: clamp(Math.round(toNumber(value(".qty"))), 0, 1_000_000),
-    units: clamp(Math.round(toNumber(value(".units"))), 0, 1_000_000),
-    price: Math.max(0, toNumber(value(".price"))),
-    discount: clamp(toNumber(value(".discount")), 0, 100),
-  };
+  return normalizeLedgerRow(
+    {
+      service: value(".service"),
+      category: value(".category"),
+      model: value(".model"),
+      qty: value(".qty"),
+      units: value(".units"),
+      price: value(".price"),
+      discount: value(".discount"),
+    },
+    { amountsInBaseCurrency: true },
+  );
 }
 
-function readRow(tr, { currency = currentDisplayCurrency } = {}) {
-  return normalizeRow(readDisplayRow(tr), { currency });
+function readDisplayRows() {
+  return [...els.resourceBody.querySelectorAll("tr")].map(readDisplayRow);
 }
 
+function getRowsFromUi() {
+  return readDisplayRows().map((row) => normalizeRow(row));
+}
+
+// renderRow takes a normalized row in base currency; renderRows is the one
+// place that normalizes a list before painting it.
 function renderRow(row) {
-  const normalized = normalizeRow(row, { amountsInBaseCurrency: true });
   const fragment = els.rowTemplate.content.cloneNode(true);
   const tr = fragment.querySelector("tr");
 
-  tr.querySelector(".service").value = normalized.service;
-  tr.querySelector(".category").value = normalized.category;
-  tr.querySelector(".model").value = normalized.model;
-  tr.querySelector(".qty").value = calcFormatInputNumber(normalized.qty, 0);
-  tr.querySelector(".units").value = calcFormatInputNumber(normalized.units, 0);
-  tr.querySelector(".price").value = formatDisplayPrice(normalized.price, currentDisplayCurrency);
-  tr.querySelector(".discount").value = calcFormatInputNumber(
-    normalized.discount,
-    0,
+  tr.querySelector(".service").value = row.service;
+  tr.querySelector(".category").value = row.category;
+  tr.querySelector(".model").value = row.model;
+  tr.querySelector(".qty").value = calcFormatInputNumber(row.qty, 0);
+  tr.querySelector(".units").value = calcFormatInputNumber(row.units, 0);
+  tr.querySelector(".price").value = formatDisplayPrice(
+    row.price,
+    currentDisplayCurrency,
   );
+  tr.querySelector(".discount").value = calcFormatInputNumber(row.discount, 0);
 
   const removeBtn = tr.querySelector(".remove");
-  removeBtn.setAttribute("aria-label", `Remove ${normalized.service}`);
+  removeBtn.setAttribute("aria-label", `Remove ${row.service}`);
   removeBtn.addEventListener("click", () => {
     tr.remove();
     recalculateAndRender();
@@ -638,35 +634,11 @@ function renderRow(row) {
 
 function renderRows(rows) {
   els.resourceBody.innerHTML = "";
-  for (const row of rows) {
-    renderRow(row);
-  }
+  normalizeRows(rows, { amountsInBaseCurrency: true }).forEach(renderRow);
 }
 
-function addRow(row) {
-  renderRow(
-    row || {
-      service: "New Service",
-      category: "Compute",
-      model: "on-demand",
-      qty: 1,
-      units: 730,
-      price: 0.1,
-      discount: 0,
-    },
-  );
-}
-
-function getDisplayRowsFromUI() {
-  return [...els.resourceBody.querySelectorAll("tr")].map((tr) =>
-    readDisplayRow(tr),
-  );
-}
-
-function getRowsFromUI({ currency = currentDisplayCurrency } = {}) {
-  return [...els.resourceBody.querySelectorAll("tr")].map((tr) =>
-    readRow(tr, { currency }),
-  );
+function addRow() {
+  renderRow(normalizeRow(NEW_ROW, { amountsInBaseCurrency: true }));
 }
 
 // Money in the inference block is stored in base currency, the way ledger
@@ -1101,13 +1073,13 @@ function renderRecommendations(summary, budgetUsd, growthRate) {
 
 function recalculateAndRender() {
   const currency = currentDisplayCurrency;
-  const rows = getRowsFromUI();
-  const growthRate = clamp(
-    toNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
+  const rows = getRowsFromUi();
+  const growthRate = calcClamp(
+    calcToNumber(els.growthRate.value, DEFAULT_GROWTH_RATE),
     -10,
     25,
   );
-  const budgetUsd = readBudgetFromUi(currency);
+  const budgetUsd = readBudgetFromUi();
   const summary = calcSpendSummary(rows, budgetUsd);
 
   els.growthValue.value = `${growthRate}%`;
@@ -1183,26 +1155,24 @@ function applyScenarioState({
   scenarioName = DEFAULT_SCENARIO_NAME,
   monthlyBudget = DEFAULT_MONTHLY_BUDGET_USD,
   growthRate = DEFAULT_GROWTH_RATE,
-  currency = BASE_CURRENCY,
+  currency = CALC_BASE_CURRENCY,
   rows = getDefaultRows(),
   inference = CALC_INFERENCE_DEFAULTS,
 }) {
   currentDisplayCurrency = CALC_EXCHANGE_RATES[currency]
     ? currency
-    : BASE_CURRENCY;
+    : CALC_BASE_CURRENCY;
   els.currencySelect.value = currentDisplayCurrency;
   els.scenarioName.value = sanitizeScenarioName(scenarioName);
-  els.growthRate.value = String(
-    clamp(toNumber(growthRate, DEFAULT_GROWTH_RATE), -10, 25),
-  );
-  setBudgetInput(monthlyBudget, currentDisplayCurrency);
+  els.growthRate.value = String(normalizeGrowthRate(growthRate));
+  setBudgetInput(monthlyBudget);
   setInferenceInputs(inference);
 
   // An explicitly empty ledger is a legitimate state — "start from a blank
   // sheet" has to work. The rows default parameter above already covers an
   // absent key, so falling back to four demo rows here destroyed the user's
   // intent on reload and turned a shared blank sheet into four line items.
-  renderRows(normalizeRows(rows, { amountsInBaseCurrency: true }));
+  renderRows(rows);
   recalculateAndRender();
 }
 
@@ -1211,7 +1181,7 @@ function resetApp() {
     scenarioName: DEFAULT_SCENARIO_NAME,
     monthlyBudget: DEFAULT_MONTHLY_BUDGET_USD,
     growthRate: DEFAULT_GROWTH_RATE,
-    currency: BASE_CURRENCY,
+    currency: CALC_BASE_CURRENCY,
     rows: getDefaultRows(),
   });
   setImportStatus("");
@@ -1225,8 +1195,8 @@ function applyPreset(name) {
     scenarioName: preset.scenarioName,
     monthlyBudget: preset.monthlyBudget,
     growthRate: preset.growthRate,
-    currency: BASE_CURRENCY,
-    rows: normalizeRows(preset.rows, { amountsInBaseCurrency: true }),
+    currency: CALC_BASE_CURRENCY,
+    rows: preset.rows,
     // A preset swaps the stack, not the inference assumptions the reader
     // typed in for their own traffic.
     inference: readInferenceFromUi(),
@@ -1240,19 +1210,14 @@ function applyPreset(name) {
 function handleCurrencyChange() {
   const nextCurrency = CALC_EXCHANGE_RATES[els.currencySelect.value]
     ? els.currencySelect.value
-    : BASE_CURRENCY;
-  if (nextCurrency === currentDisplayCurrency) {
-    recalculateAndRender();
-    return;
-  }
-
-  const rows = getRowsFromUI({ currency: currentDisplayCurrency });
+    : CALC_BASE_CURRENCY;
+  const rows = getRowsFromUi();
   const inference = readInferenceFromUi();
-  const budgetUsd = readBudgetFromUi(currentDisplayCurrency);
+  const budgetUsd = readBudgetFromUi();
   currentDisplayCurrency = nextCurrency;
 
   renderRows(rows);
-  setBudgetInput(budgetUsd, currentDisplayCurrency);
+  setBudgetInput(budgetUsd);
   setInferenceInputs(inference);
   recalculateAndRender();
   setImportStatus(
@@ -1305,7 +1270,7 @@ function hydrate() {
 }
 
 // Reuse the Save payload rather than re-deriving it. This function used to
-// pass BASE_CURRENCY while the DOM held display-currency amounts, so every
+// pass the base currency while the DOM held display-currency amounts, so every
 // non-USD link stored EUR figures labelled USD and came back short by the FX
 // rate. The only difference from a saved scenario is the name field.
 function currentShareState() {
@@ -1428,7 +1393,7 @@ function renderComparison(savedItem) {
     return;
   }
 
-  const currentRows = getRowsFromUI({ currency: currentDisplayCurrency });
+  const currentRows = getRowsFromUi();
   // Saved scenarios store prices in base USD; treat them as such so the
   // comparison doesn't re-convert them as if they were display currency.
   const savedRows = normalizeRows(savedItem.rows, {
