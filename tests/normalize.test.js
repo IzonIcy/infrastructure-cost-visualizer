@@ -58,12 +58,12 @@ describe("normalizeLedgerRow", () => {
     expect(row.price).toBeCloseTo(0.11 / 0.92, 10);
   });
 
-  it("treats amountsInBaseCurrency as already converted", () => {
+  it("treats skipCurrencyConversion as already converted", () => {
     const row = normalizeLedgerRow(
       { ...VALID_ROW, price: 0.14 },
       {
         currency: "EUR",
-        amountsInBaseCurrency: true,
+        skipCurrencyConversion: true,
       },
     );
     expect(row.price).toBe(0.14);
