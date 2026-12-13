@@ -377,30 +377,36 @@ async function handleImportFile(file) {
   }
 }
 
-// A display row is a ledger row the user typed: normalization applies, but
-// the amounts are already in the display currency rather than base USD.
-function readDisplayRow(tr) {
+// Rows arrive from the DOM as raw strings. Every caller normalizes once, so
+// getRowsFromUi does one parse plus one conversion instead of normalizing the
+// same row twice.
+function readRawRow(tr) {
   const value = (selector) => tr.querySelector(selector).value;
-  return normalizeLedgerRow(
-    {
-      service: value(".service"),
-      category: value(".category"),
-      model: value(".model"),
-      qty: value(".qty"),
-      units: value(".units"),
-      price: value(".price"),
-      discount: value(".discount"),
-    },
-    { skipCurrencyConversion: true },
+  return {
+    service: value(".service"),
+    category: value(".category"),
+    model: value(".model"),
+    qty: value(".qty"),
+    units: value(".units"),
+    price: value(".price"),
+    discount: value(".discount"),
+  };
+}
+
+function readRawRows() {
+  return [...els.resourceBody.querySelectorAll("tr")].map(readRawRow);
+}
+
+// Export writes the amounts the page shows, so it normalizes without the
+// currency conversion.
+function readDisplayRows() {
+  return readRawRows().map((row) =>
+    normalizeLedgerRow(row, { skipCurrencyConversion: true }),
   );
 }
 
-function readDisplayRows() {
-  return [...els.resourceBody.querySelectorAll("tr")].map(readDisplayRow);
-}
-
 function getRowsFromUi() {
-  return readDisplayRows().map((row) => normalizeRow(row));
+  return readRawRows().map((row) => normalizeRow(row));
 }
 
 // renderRow takes a normalized row in base currency; renderRows normalizes
