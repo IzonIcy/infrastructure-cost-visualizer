@@ -13,6 +13,7 @@ const PUBLIC_FILES = new Set([
   "styles.css",
   "app.js",
   "calc.js",
+  "charts.js",
   "csv.js",
   "format.js",
   "normalize.js",
