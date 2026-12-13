@@ -254,24 +254,6 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-function roundTo(value, decimals = 2) {
-  const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
-}
-
-function formatCurrency(amount, currency) {
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
-}
-
-function formatInputNumber(value, maxFractionDigits = 2) {
-  return calcFormatInputNumber(value, maxFractionDigits);
-}
-
 function convertCurrency(amount, fromCurrency, toCurrency) {
   return calcConvertCurrency(amount, fromCurrency, toCurrency);
 }
@@ -305,13 +287,6 @@ function buildScenarioFileName(name) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return slug || "scenario";
-}
-
-function formatDateLabel(isoString) {
-  if (!isoString) return "";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function getDefaultRows() {
@@ -410,7 +385,7 @@ function setBudgetInput(budgetUsd, currency = currentDisplayCurrency) {
     Math.max(0, toNumber(budgetUsd)),
     currency,
   );
-  els.monthlyBudget.value = formatInputNumber(roundTo(displayAmount, 2), 2);
+  els.monthlyBudget.value = calcFormatInputNumber(displayAmount, 2);
 }
 
 function buildScenarioPayloadFromUi() {
@@ -673,13 +648,6 @@ async function handleImportFile(file) {
   }
 }
 
-function modelLabel(model) {
-  if (model === "on-demand") return "On-Demand";
-  if (model === "reserved") return "Reserved";
-  if (model === "spot") return "Spot";
-  return "Other";
-}
-
 function readDisplayRow(tr) {
   const value = (selector) => tr.querySelector(selector).value;
   return {
@@ -701,12 +669,6 @@ function monthlyCost(row) {
   return calcMonthlyCost(row);
 }
 
-function formatDisplayPrice(usdPrice) {
-  const displayPrice = fromBaseCurrency(usdPrice, currentDisplayCurrency);
-  const decimals = displayPrice !== 0 && Math.abs(displayPrice) < 1 ? 4 : 2;
-  return formatInputNumber(roundTo(displayPrice, decimals), decimals);
-}
-
 function renderRow(row) {
   const normalized = normalizeRow(row, { amountsInBaseCurrency: true });
   const fragment = els.rowTemplate.content.cloneNode(true);
@@ -715,10 +677,10 @@ function renderRow(row) {
   tr.querySelector(".service").value = normalized.service;
   tr.querySelector(".category").value = normalized.category;
   tr.querySelector(".model").value = normalized.model;
-  tr.querySelector(".qty").value = formatInputNumber(normalized.qty, 0);
-  tr.querySelector(".units").value = formatInputNumber(normalized.units, 0);
-  tr.querySelector(".price").value = formatDisplayPrice(normalized.price);
-  tr.querySelector(".discount").value = formatInputNumber(
+  tr.querySelector(".qty").value = calcFormatInputNumber(normalized.qty, 0);
+  tr.querySelector(".units").value = calcFormatInputNumber(normalized.units, 0);
+  tr.querySelector(".price").value = formatDisplayPrice(normalized.price, currentDisplayCurrency);
+  tr.querySelector(".discount").value = calcFormatInputNumber(
     normalized.discount,
     0,
   );
@@ -770,22 +732,6 @@ function getRowsFromUI({ currency = currentDisplayCurrency } = {}) {
   );
 }
 
-function formatTokenCount(tokens) {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(
-    tokens,
-  );
-}
-
-// Read-only cells get the compact form: 1.75B is easier to compare than
-// 1,752,000,000. The inputs keep every digit so they stay editable.
-function formatTokenVolume(tokens) {
-  if (!Number.isFinite(tokens) || tokens < 0) return "-";
-  if (tokens >= 1e9) return `${roundTo(tokens / 1e9, 2)}B`;
-  if (tokens >= 1e6) return `${roundTo(tokens / 1e6, 1)}M`;
-  if (tokens >= 1e3) return `${roundTo(tokens / 1e3, 1)}K`;
-  return String(Math.round(tokens));
-}
-
 // Money in the inference block is stored in base currency, the way ledger
 // prices are, so a currency switch converts the inputs and not just the cells.
 // A blank or negative field stays unknown (null) instead of becoming zero: a
@@ -831,9 +777,9 @@ function inferenceWithDefaults(inference) {
 
 function setInferenceInputs(inference) {
   const values = inferenceWithDefaults(inference);
-  els.inferenceGpuRate.value = formatDisplayPrice(values.gpuHourlyRate);
-  els.inferenceGpuCount.value = formatInputNumber(values.gpuCount, 0);
-  els.inferenceHours.value = formatInputNumber(values.gpuHoursPerMonth, 0);
+  els.inferenceGpuRate.value = formatDisplayPrice(values.gpuHourlyRate, currentDisplayCurrency);
+  els.inferenceGpuCount.value = calcFormatInputNumber(values.gpuCount, 0);
+  els.inferenceHours.value = calcFormatInputNumber(values.gpuHoursPerMonth, 0);
   els.inferenceInputTokens.value = formatTokenCount(
     Math.round(values.inputTokensPerMonth),
   );
@@ -842,21 +788,15 @@ function setInferenceInputs(inference) {
   );
   els.inferenceInputPrice.value = formatDisplayPrice(
     values.hostedInputPricePerMillion,
+    currentDisplayCurrency,
   );
   els.inferenceOutputPrice.value = formatDisplayPrice(
     values.hostedOutputPricePerMillion,
-  );
-}
-
-function formatInferenceMoney(amount) {
-  if (amount === null) return "-";
-  return formatCurrency(
-    fromBaseCurrency(amount, currentDisplayCurrency),
     currentDisplayCurrency,
   );
 }
 
-function inferenceVerdictText(summary, inference) {
+function inferenceVerdictText(summary, inference, currency) {
   if (summary.cheaperSide === null) {
     return "Fill in the GPU rate and both hosted prices to compare the two sides.";
   }
@@ -866,13 +806,14 @@ function inferenceVerdictText(summary, inference) {
   );
 
   if (summary.cheaperSide === INFERENCE_SIDE.TIE) {
-    return `Both sides cost ${formatInferenceMoney(summary.hostedCost)} a month at ${volume} tokens.`;
+    return `Both sides cost ${formatInferenceMoney(summary.hostedCost, currency)} a month at ${volume} tokens.`;
   }
 
   const hostedWins = summary.cheaperSide === INFERENCE_SIDE.HOSTED;
   const winner = hostedWins ? "Hosted inference" : "Self-hosting";
   const gap = formatInferenceMoney(
     Math.abs(summary.hostedCost - summary.selfHostedCost),
+    currency,
   );
   const flip = summary.breakEven
     ? `, and the two meet at ${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens a month`
@@ -887,14 +828,20 @@ function renderInference() {
 
   els.inferenceHostedCost.textContent = formatInferenceMoney(
     summary.hostedCost,
+    currentDisplayCurrency,
   );
   els.inferenceSelfHostedCost.textContent = formatInferenceMoney(
     summary.selfHostedCost,
+    currentDisplayCurrency,
   );
   els.inferenceBreakEven.textContent = summary.breakEven
     ? `${formatTokenVolume(summary.breakEven.tokensPerMonth)} tokens`
     : "-";
-  els.inferenceVerdict.textContent = inferenceVerdictText(summary, inference);
+  els.inferenceVerdict.textContent = inferenceVerdictText(
+    summary,
+    inference,
+    currentDisplayCurrency,
+  );
 
   els.inferenceHostedCost
     .closest(".metric-card")
@@ -1052,7 +999,7 @@ function drawDonut(modelMap, currency) {
     dot.style.background = modelColors[model] || "#68767c";
 
     const label = document.createElement("span");
-    label.textContent = `${modelLabel(model)} · ${Math.round((value / total) * 100)}% · ${formatCurrency(
+    label.textContent = `${formatModelLabel(model)} · ${Math.round((value / total) * 100)}% · ${formatCurrency(
       fromBaseCurrency(value, currency),
       currency,
     )}`;

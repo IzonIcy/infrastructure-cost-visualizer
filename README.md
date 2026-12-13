@@ -82,7 +82,7 @@ The seven inputs travel with the scenario. Save Scenario, Share Link and localSt
 
 ## The scripts
 
-`index.html` loads five plain scripts and a stylesheet straight off disk:
+`index.html` loads six plain scripts and a stylesheet straight off disk:
 
 | File | Job |
 |---|---|
@@ -90,6 +90,7 @@ The seven inputs travel with the scenario. Save Scenario, Share Link and localSt
 | `styles.css` | layout and theme |
 | `calc.js` | cost math for the ledger and inference, FX rates, number parsing |
 | `csv.js` | CSV parse and escape, including the inference block |
+| `format.js` | display formatting for money, tokens and dates |
 | `normalize.js` | ledger row rules |
 | `shareState.js` | share-link encoding |
 | `app.js` | DOM wiring |
@@ -115,7 +116,7 @@ Prefer this over `npx serve .` for anything beyond a quick look. A generic stati
 
 This project intentionally has no framework. For a single-page tool that amounts to a fancy calculator, adding React, Vue or Svelte adds more complexity than it removes. There is no bundler, so what you read is what runs.
 
-The cost logic is deliberately split out of `app.js` into `calc.js`, `csv.js`, `normalize.js` and `shareState.js`. Those files are pure and loaded as classic scripts, so the same source runs in the browser and under vitest without a build step. Anything that touches the DOM stays in `app.js`.
+The cost logic and display formatting are deliberately split out of `app.js` into `calc.js`, `format.js`, `csv.js`, `normalize.js` and `shareState.js`. Those files are pure and loaded as classic scripts, so the same source runs in the browser and under vitest without a build step. Anything that touches the DOM stays in `app.js`.
 
 ## Development
 
