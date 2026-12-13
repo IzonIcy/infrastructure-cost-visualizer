@@ -47,9 +47,6 @@ const els = {
   loadServerBtn: document.getElementById("loadServerBtn"),
   shareBtn: document.getElementById("shareBtn"),
   compareBtn: document.getElementById("compareBtn"),
-  comparePanel: document.getElementById("comparePanel"),
-  compareSummary: document.getElementById("compareSummary"),
-  compareBody: document.getElementById("compareBody"),
 };
 
 let currentDisplayCurrency = CALC_BASE_CURRENCY;
@@ -290,40 +287,6 @@ function setImportStatus(message, type = "") {
   if (type) els.importStatus.classList.add(type);
 }
 
-function isServedOverHttp() {
-  return (
-    window.location.protocol === "http:" ||
-    window.location.protocol === "https:"
-  );
-}
-
-async function apiFetch(path, options) {
-  if (!isServedOverHttp()) {
-    throw new Error("Run the app with `npm run dev` to use save and load.");
-  }
-
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options?.headers || {}),
-    },
-  });
-
-  let body;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-
-  if (!response.ok) {
-    throw new Error(body?.error || `Request failed (${response.status})`);
-  }
-
-  return body;
-}
-
 function readBudgetFromUi() {
   const displayValue = Math.max(0, calcToNumber(els.monthlyBudget.value));
   return toBaseCurrency(displayValue, currentDisplayCurrency);
@@ -346,98 +309,6 @@ function buildScenarioPayloadFromUi() {
     // for those either way.
     inference: inferenceWithDefaults(readInferenceFromUi(currentDisplayCurrency)),
   };
-}
-
-async function saveScenarioToServer() {
-  els.saveServerBtn.disabled = true;
-  try {
-    const payload = buildScenarioPayloadFromUi();
-    const response = await apiFetch("/api/scenarios", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    setImportStatus(
-      `Saved "${response?.item?.name || payload.name}" to the local server.`,
-      "success",
-    );
-  } catch (error) {
-    setImportStatus(
-      error instanceof Error ? error.message : "Save failed.",
-      "error",
-    );
-  } finally {
-    els.saveServerBtn.disabled = false;
-  }
-}
-
-async function loadScenarioFromServer() {
-  els.loadServerBtn.disabled = true;
-  try {
-    const list = await apiFetch("/api/scenarios");
-    const items = Array.isArray(list?.items) ? list.items : [];
-
-    if (!items.length) {
-      setImportStatus(
-        "No saved scenarios are available on the local server yet.",
-        "error",
-      );
-      return;
-    }
-
-    const visibleItems = items.slice(0, 20);
-    const choices = visibleItems
-      .map((item, index) => {
-        const updated = formatDateLabel(item.updatedAt || item.createdAt);
-        return `${index + 1}. ${item.name}${updated ? ` (${updated})` : ""}`;
-      })
-      .join("\n");
-
-    const response = window.prompt(
-      `Choose a saved scenario:\n\n${choices}\n\nEnter 1-${visibleItems.length}:`,
-    );
-
-    if (response === null) return;
-
-    const choice = Number(response);
-    if (
-      !Number.isFinite(choice) ||
-      choice < 1 ||
-      choice > visibleItems.length
-    ) {
-      throw new Error("Enter a valid scenario number.");
-    }
-
-    const selected = visibleItems[choice - 1];
-    const detail = await apiFetch(
-      `/api/scenarios/${encodeURIComponent(selected.id)}`,
-    );
-    const scenario = detail?.item;
-
-    if (!scenario) {
-      throw new Error("That saved scenario could not be loaded.");
-    }
-
-    applyScenarioState({
-      scenarioName: scenario.name,
-      monthlyBudget: scenario.monthlyBudget,
-      growthRate: scenario.growthRate,
-      currency: scenario.currency,
-      rows: scenario.rows,
-      inference: scenario.inference,
-    });
-
-    setImportStatus(
-      `Loaded "${scenario.name}" from the local server.`,
-      "success",
-    );
-  } catch (error) {
-    setImportStatus(
-      error instanceof Error ? error.message : "Load failed.",
-      "error",
-    );
-  } finally {
-    els.loadServerBtn.disabled = false;
-  }
 }
 
 function exportRowsAsCsv() {
@@ -574,7 +445,10 @@ function addRow() {
 
 function persistState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentShareState()));
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(currentShareState(buildScenarioPayloadFromUi)),
+    );
   } catch {
     // Ignore storage failures in private browsing or restricted environments.
   }
@@ -860,178 +734,6 @@ function hydrate() {
   resetApp();
 }
 
-// Reuse the Save payload rather than re-deriving it. This function used to
-// pass the base currency while the DOM held display-currency amounts, so every
-// non-USD link stored EUR figures labelled USD and came back short by the FX
-// rate. The only difference from a saved scenario is the name field.
-function currentShareState() {
-  const { name, ...rest } = buildScenarioPayloadFromUi();
-  return { scenarioName: name, ...rest };
-}
-
-// Browsers disagree about a file:// origin — Chromium reports "file://" while
-// Firefox reports the literal string "null" — so origin + pathname produced
-// "null/Users/you/index.html#s=..." in some of them. Derive it from href
-// instead, which is the same in every browser.
-function buildShareUrl(hash) {
-  if (isServedOverHttp()) {
-    return `${window.location.origin}${window.location.pathname}${hash}`;
-  }
-  return `${window.location.href.split("#")[0]}${hash}`;
-}
-
-async function shareCurrentScenario() {
-  let url;
-  try {
-    url = buildShareUrl(encodeShareState(currentShareState()));
-  } catch (error) {
-    setImportStatus(
-      `Could not encode this scenario (${error instanceof Error ? error.message : "unknown"}).`,
-      "error",
-    );
-    return;
-  }
-
-  try {
-    await navigator.clipboard.writeText(url);
-    // A local path is not reachable by anyone else, so do not imply it is.
-    setImportStatus(
-      isServedOverHttp()
-        ? "Shareable link copied to clipboard."
-        : "Link copied, but it only opens for someone who already has this file at the same path. Export CSV to send the numbers instead.",
-      "success",
-    );
-  } catch {
-    setImportStatus(
-      "This browser would not give the page clipboard access. Export CSV to share the numbers instead.",
-      "error",
-    );
-  }
-}
-
-async function openComparison() {
-  if (!isServedOverHttp()) {
-    setImportStatus(
-      "Comparing saved scenarios needs the backend (npm run dev).",
-      "error",
-    );
-    return;
-  }
-
-  let items;
-  try {
-    const response = await apiFetch("/api/scenarios");
-    items = Array.isArray(response?.items) ? response.items : [];
-  } catch (error) {
-    setImportStatus(
-      `Could not load scenarios (${error instanceof Error ? error.message : "unknown"}).`,
-      "error",
-    );
-    return;
-  }
-
-  els.comparePanel.hidden = false;
-  els.compareBody.innerHTML = "";
-  els.compareSummary.textContent =
-    items.length === 0
-      ? "No saved scenarios found — save one with “Save Scenario” first."
-      : "Pick a saved scenario to compare against the current sheet.";
-
-  const existingSelect = document.getElementById("compareSelect");
-  const existingRun = document.getElementById("compareRunBtn");
-  if (existingSelect) existingSelect.remove();
-  if (existingRun) existingRun.remove();
-
-  if (items.length === 0) return;
-
-  const select = document.createElement("select");
-  select.id = "compareSelect";
-  select.setAttribute("aria-label", "Saved scenario to compare against");
-  for (const item of items) {
-    const option = document.createElement("option");
-    option.value = item.id;
-    option.textContent = `${item.name} (updated ${formatDateLabel(item.updatedAt)})`;
-    select.appendChild(option);
-  }
-  select.style.marginRight = "8px";
-
-  const runButton = document.createElement("button");
-  runButton.id = "compareRunBtn";
-  runButton.type = "button";
-  runButton.className = "btn btn-primary";
-  runButton.textContent = "Compare against selected";
-
-  runButton.addEventListener("click", async () => {
-    try {
-      const detail = await apiFetch(
-        `/api/scenarios/${encodeURIComponent(select.value)}`,
-      );
-      renderComparison(detail?.item ?? null);
-    } catch (error) {
-      setImportStatus(
-        `Could not load scenario (${error instanceof Error ? error.message : "unknown"}).`,
-        "error",
-      );
-    }
-  });
-
-  els.compareSummary.after(select, runButton);
-}
-
-function renderComparison(savedItem) {
-  if (!savedItem || !Array.isArray(savedItem.rows)) {
-    setImportStatus("Selected scenario has no rows to compare.", "error");
-    return;
-  }
-
-  const currentRows = getRowsFromUi();
-  // Saved scenarios store prices in base USD; treat them as such so the
-  // comparison doesn't re-convert them as if they were display currency.
-  const savedRows = normalizeRows(savedItem.rows, {
-    skipCurrencyConversion: true,
-  });
-  const currentByService = calcAggregateByKey(currentRows, "service");
-  const savedByService = calcAggregateByKey(savedRows, "service");
-
-  const names = [
-    ...new Set([...currentByService.keys(), ...savedByService.keys()]),
-  ].sort();
-  const fmt = (amount) =>
-    formatCurrency(fromBaseCurrency(amount, currentDisplayCurrency), currentDisplayCurrency);
-
-  els.compareBody.innerHTML = "";
-  let totalDelta = 0;
-  for (const service of names) {
-    const currentCost = currentByService.get(service) ?? 0;
-    const savedCost = savedByService.get(service) ?? 0;
-    const delta = currentCost - savedCost;
-    totalDelta += delta;
-
-    // Service names come from the server/imported files — build cells via
-    // textContent so they can't inject markup.
-    const tr = document.createElement("tr");
-    const cells = [
-      { text: service },
-      { text: fmt(currentCost) },
-      { text: fmt(savedCost) },
-      {
-        text: `${delta >= 0 ? "+" : ""}${fmt(delta)}`,
-        color: delta > 0 ? "#e05252" : delta < 0 ? "#1a7f37" : "inherit",
-      },
-    ];
-    for (const cell of cells) {
-      const td = document.createElement("td");
-      td.textContent = cell.text;
-      if (cell.color) td.style.color = cell.color;
-      tr.appendChild(td);
-    }
-    els.compareBody.appendChild(tr);
-  }
-
-  els.comparePanel.hidden = false;
-  els.compareSummary.textContent = `Current sheet vs “${savedItem.name ?? "saved scenario"}” — total Δ ${totalDelta >= 0 ? "+" : ""}${fmt(totalDelta)} per month.`;
-}
-
 els.addRowBtn.addEventListener("click", () => {
   addRow();
   recalculateAndRender();
@@ -1058,10 +760,33 @@ els.presetData.addEventListener("click", () => applyPreset("data"));
 els.presetEdge.addEventListener("click", () => applyPreset("edge"));
 els.exportBtn.addEventListener("click", exportRowsAsCsv);
 els.importBtn.addEventListener("click", () => els.importFile.click());
-els.saveServerBtn.addEventListener("click", saveScenarioToServer);
-els.loadServerBtn.addEventListener("click", loadScenarioFromServer);
-els.shareBtn.addEventListener("click", shareCurrentScenario);
-els.compareBtn.addEventListener("click", openComparison);
+els.saveServerBtn.addEventListener("click", () =>
+  saveScenarioToServer({
+    button: els.saveServerBtn,
+    buildPayload: buildScenarioPayloadFromUi,
+    setStatus: setImportStatus,
+  }),
+);
+els.loadServerBtn.addEventListener("click", () =>
+  loadScenarioFromServer({
+    button: els.loadServerBtn,
+    setStatus: setImportStatus,
+    applyScenario: applyScenarioState,
+  }),
+);
+els.shareBtn.addEventListener("click", () =>
+  shareCurrentScenario({
+    buildPayload: buildScenarioPayloadFromUi,
+    setStatus: setImportStatus,
+  }),
+);
+els.compareBtn.addEventListener("click", () =>
+  openComparison({
+    setStatus: setImportStatus,
+    getRows: getRowsFromUi,
+    getCurrency: () => currentDisplayCurrency,
+  }),
+);
 els.dropZone.addEventListener("click", () => els.importFile.click());
 els.dropZone.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") {

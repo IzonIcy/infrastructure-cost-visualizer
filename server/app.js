@@ -14,10 +14,12 @@ const PUBLIC_FILES = new Set([
   "app.js",
   "calc.js",
   "charts.js",
+  "compare.js",
   "csv.js",
   "format.js",
   "inference.js",
   "normalize.js",
+  "scenarios.js",
   "shareState.js",
 ]);
 
