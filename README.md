@@ -130,7 +130,7 @@ pnpm test     # vitest
 pnpm smoke    # boots the server and exercises the API end to end
 ```
 
-All three run in CI, and lint and test also run in the pre-commit hook. `pnpm smoke` additionally asserts that every `<script>` and `<link>` in `index.html` is actually served. A missing one 404s into a JSON error body, which the browser refuses to execute, and the app dies at boot with no useful diagnostics.
+All three run in CI, and lint and test also run in the pre-commit hook. `pnpm smoke` additionally asserts that every local `<script>` and `<link>` in `index.html` is actually served. A missing one 404s into a JSON error body, which the browser refuses to execute, and the app dies at boot with no useful diagnostics.
 
 ## Stack
 
