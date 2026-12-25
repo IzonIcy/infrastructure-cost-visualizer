@@ -8,6 +8,7 @@ updates:
     allow:
       - dependency-name: brace-expansion
         dependency-type: indirect
+      - dependency-type: direct
 
   - package-ecosystem: github-actions
     directory: "/"
