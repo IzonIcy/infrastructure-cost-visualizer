@@ -1,15 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 
-// The store module is CommonJS-exported for tests without a DOM.
+// The store module is ESM and imported dynamically so the test can run without a DOM.
 const { createScenarioStore } = await import("../server/scenarios/store.js");
+
+const tempDirs = [];
 
 function makeStore() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scen-"));
+  tempDirs.push(tmp);
   return createScenarioStore({ repoRoot: tmp });
 }
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("scenario store write serialization", () => {
   it("persists concurrent creates without losing any of them", async () => {
@@ -30,9 +39,15 @@ describe("scenario store write serialization", () => {
   });
 
   it("keeps the write queue alive after a failing mutation", async () => {
-    const store = makeStore();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scen-"));
+    tempDirs.push(tmp);
+    const store = createScenarioStore({ repoRoot: tmp });
+    const dbPath = path.join(tmp, "data", "scenarios.json");
+    fs.mkdirSync(dbPath, { recursive: true });
 
-    await expect(store.update("missing-id", { name: "x" })).resolves.toBeNull();
+    await expect(store.create({ name: "fails", rows: [] })).rejects.toThrow();
+
+    fs.rmSync(dbPath, { recursive: true, force: true });
     const item = await store.create({ name: "after-failure", rows: [] });
     expect(item.name).toBe("after-failure");
   });

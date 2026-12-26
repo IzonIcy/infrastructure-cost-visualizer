@@ -331,7 +331,7 @@ describe("calcInferenceSummary", () => {
     expect(summary.cheaperSide).toBe(INFERENCE_SIDE.TIE);
   });
 
-  it("leaves the cheaper side undefined when a cost is unknown", () => {
+  it("leaves the cheaper side null when a cost is unknown", () => {
     const summary = calcInferenceSummary(
       inference({ hostedOutputPricePerMillion: "" }),
     );
