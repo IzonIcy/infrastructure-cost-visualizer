@@ -29,5 +29,10 @@
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@10.31.0"
+  "packageManager": "pnpm@10.31.0",
+  "pnpm": {
+    "overrides": {
+      "minimatch": ">=11.0.25"
+    }
+  }
 }
